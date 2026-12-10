@@ -88,11 +88,11 @@ public sealed class FxLog : IFxSink {
 	/// <summary>
 	/// A remote attack only reaches us through a correction -- after the remote player's send
 	/// delay, the server relay and our prediction lead -- and it tells the player an enemy fired,
-	/// so it plays however late it is (up to the rollback window). Everything else is cosmetic.
+	/// so attack/release feedback plays however late it is (up to the rollback window). Everything else is cosmetic.
 	/// Always smaller than <see cref="PruneWindow"/>, or a pruned key could play twice.
 	/// </summary>
 	public int LateTicks(in FxEvent fx) =>
-		fx.Kind == FxKind.AttackStarted && fx.Channel != LocalChannel ? _rollbackTicks : CosmeticLateTicks;
+		fx.Kind is FxKind.AttackStarted or FxKind.ShotReleased && fx.Channel != LocalChannel ? _rollbackTicks : CosmeticLateTicks;
 
 	private readonly record struct FxKey(FxKind Kind, ushort Channel, int KeyTick);
 

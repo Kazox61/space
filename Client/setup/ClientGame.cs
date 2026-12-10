@@ -19,8 +19,6 @@ public partial class ClientGame : Node3D {
 	[Export] private string _levelName = "";
 
 	private float _clientTime;
-	private FVector2 _attackInput;
-	private bool _inputConsumed;
 	private EntityViewUpdater _viewUpdater;
 	private bool _pendingJump;
 	private readonly List<PositionCorrection> _corrections = [];
@@ -87,27 +85,21 @@ public partial class ClientGame : Node3D {
 		ClientSetup.FxLog.LocalChannel = CLNT.Channel;
 		ClientSetup.FxLog.Flush(S.CurrentTick, _fxPlayer);
 		var moveInput = Input.GetVector("move_left", "move_right", "move_forward", "move_backward").Normalized();
-		var sendingAttack = !_inputConsumed;
 		var jumping = Input.IsActionJustPressed("jump") || _pendingJump;
-		var playerInput = new PlayerInput {
-			MoveX = moveInput.X.ToFP(),
-			MoveY = moveInput.Y.ToFP(),
-			AttackX = _inputConsumed ? FP.Zero : _attackInput.X,
-			AttackY = _inputConsumed ? FP.Zero : _attackInput.Y,
-			Jump = jumping
-		};
+		var playerInput = FpsInput.Current.Sample(moveInput, jumping);
 		if (ClientPerformanceCapture.Replay) {
 			playerInput = new PlayerInput { MoveX = S.CurrentTick >= ClientPerformanceCapture.RouteStartTick && S.CurrentTick < ClientPerformanceCapture.RouteStartTick + 160 ? FP.One : FP.Zero };
 		}
 		// SetPrediction silently discards the data of a write to a tick that already has input
-		// (returns Duplicate). Edge-triggered inputs -- one-frame flicks and jumps -- must survive
-		// that rejection, so keep them pending until a fresh tick accepts them; a consumed flick
-		// was otherwise lost for good ("can't shoot anymore after a lot of shooting").
+		// (returns Duplicate). Short fire clicks and jumps must survive that rejection, so keep
+		// them pending until a fresh tick accepts them.
 		var accepted = S.SetPredictionInput(channel: CLNT.Channel, playerInput) != SetResult.Duplicate;
-		if (accepted || !sendingAttack) {
-			_inputConsumed = true;
-		}
-		_pendingJump = jumping && !accepted;
+		if (accepted)
+			FpsInput.Current.Accepted();
+		// Touch taps are retained by FpsInput, where OS cancellation can clear them. This
+		// buffer only retries keyboard jump presses; copying touch jumps here would revive
+		// a canceled tap after focus loss or a resize.
+		_pendingJump = jumping && playerInput.Jump && !accepted;
 		ClientPerformanceCapture.RecordInputSample(S.CurrentTick, CLNT.Channel, playerInput, accepted);
 		ClientPerformanceCapture.EndGameProcess(this);
 	}
@@ -117,12 +109,6 @@ public partial class ClientGame : Node3D {
 			GetTree().Quit();
 		else
 			GetTree().ReloadCurrentScene();
-	}
-
-	public void OnAttack(Vector2 attackInput) {
-		attackInput = attackInput.Normalized();
-		_attackInput = new FVector2(attackInput.X.ToFP(), attackInput.Y.ToFP());
-		_inputConsumed = false;
 	}
 
 	/// <summary>Reads <c>res://maps/&lt;name&gt;.level.bytes</c> and verifies its embedded content hash.</summary>

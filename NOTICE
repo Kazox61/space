@@ -8,3 +8,9 @@ The offline navigation builder (NavBuilder/) uses DotRecast
 (https://github.com/ikpil/DotRecast), licensed under the zlib license, which is
 derived from Recast & Detour by Mikko Mononen and recast4j by Piotr Piastucki.
 DotRecast is not part of the client or server.
+
+The FPS experiment includes GDQuest's Godot 4 FPS arms
+(https://github.com/gdquest-demos/godot-4-FPS-arms), copyright 2023-present GDQuest.
+Code, scenes and shaders are MIT licensed. Models/textures are CC-BY-NC-SA 4.0.
+See Client/assets/fps/LICENSE and ATTRIBUTION.md for terms and adaptations.
+The laser sound is by Kenney; see Client/assets/fps/assets/sounds/LICENSE.md.

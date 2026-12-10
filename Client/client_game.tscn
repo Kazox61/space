@@ -1,31 +1,13 @@
 [gd_scene format=3 uid="uid://b5msydkueejbm"]
 
 [ext_resource type="Script" uid="uid://8s5cf28weng7" path="res://setup/ClientGame.cs" id="1_myinc"]
-[ext_resource type="PackedScene" uid="uid://daakfmjk2otty" path="res://ui/touchscreen_ui.tscn" id="2_2au82"]
+[ext_resource type="PackedScene" path="res://ui/fps_hud.tscn" id="2_2au82"]
 [ext_resource type="Resource" uid="uid://c5o1gws06ymte" path="res://config/entity_view_catalog.tres" id="3_catalog"]
 [ext_resource type="Script" uid="uid://wi6mti1dtugk" path="res://setup/FxPlayer.cs" id="4_fxplayer"]
-[ext_resource type="AudioStream" uid="uid://beel4bseu55ic" path="res://assets/player/audio/huntress_launch.wav" id="5_launch"]
+[ext_resource type="AudioStream" path="res://assets/fps/assets/sounds/laserSmall_001.ogg" id="5_launch"]
 [ext_resource type="AudioStream" uid="uid://n74qfxcmnf4x" path="res://assets/arrow/audio/huntress_hit.wav" id="6_hit"]
 [ext_resource type="PackedScene" path="res://assets/arrow/vfx/arrow_hit.tscn" id="7_hitvfx"]
-[ext_resource type="Script" path="res://setup/AimIndicator.cs" id="8_aim"]
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_aim_border"]
-transparency = 1
-shading_mode = 0
-albedo_color = Color(1, 1, 1, 0.82)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_aim_fill"]
-transparency = 1
-shading_mode = 0
-albedo_color = Color(1, 1, 1, 0.2)
-
-[sub_resource type="PlaneMesh" id="PlaneMesh_aim_border"]
-material = SubResource("StandardMaterial3D_aim_border")
-size = Vector2(1, 1)
-
-[sub_resource type="PlaneMesh" id="PlaneMesh_aim_fill"]
-material = SubResource("StandardMaterial3D_aim_fill")
-size = Vector2(1, 1)
+[ext_resource type="Script" path="res://setup/FpsInput.cs" id="8_input"]
 
 [sub_resource type="Environment" id="Environment_aq4fw"]
 background_mode = 1
@@ -53,30 +35,10 @@ _attackSound = ExtResource("5_launch")
 _hitSound = ExtResource("6_hit")
 _hitVfx = ExtResource("7_hitvfx")
 
-[node name="AimIndicator" type="Node3D" parent="." node_paths=PackedStringArray("_leftBorder", "_rightBorder", "_endBorder", "_fill")]
-script = ExtResource("8_aim")
-_leftBorder = NodePath("LeftBorder")
-_rightBorder = NodePath("RightBorder")
-_endBorder = NodePath("EndBorder")
-_fill = NodePath("Fill")
+[node name="FpsInput" type="Node" parent="."]
+script = ExtResource("8_input")
 
-[node name="LeftBorder" type="MeshInstance3D" parent="AimIndicator"]
-cast_shadow = 0
-mesh = SubResource("PlaneMesh_aim_border")
-
-[node name="RightBorder" type="MeshInstance3D" parent="AimIndicator"]
-cast_shadow = 0
-mesh = SubResource("PlaneMesh_aim_border")
-
-[node name="EndBorder" type="MeshInstance3D" parent="AimIndicator"]
-cast_shadow = 0
-mesh = SubResource("PlaneMesh_aim_border")
-
-[node name="Fill" type="MeshInstance3D" parent="AimIndicator"]
-cast_shadow = 0
-mesh = SubResource("PlaneMesh_aim_fill")
-
-[node name="TouchscreenUi" parent="." unique_id=1386424317 instance=ExtResource("2_2au82")]
+[node name="FpsHud" parent="." instance=ExtResource("2_2au82")]
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=51385902]
 environment = SubResource("Environment_aq4fw")
@@ -85,7 +47,3 @@ environment = SubResource("Environment_aq4fw")
 transform = Transform3D(0.42261824, 0.6408564, -0.6408564, 0, 0.70710677, 0.70710677, 0.9063078, -0.29883623, 0.29883623, 0, 0, 0)
 shadow_enabled = true
 shadow_bias = 0.04
-
-[connection signal="flicked" from="TouchscreenUi/HBoxContainer/Control/VirtualJoystick2" to="." method="OnAttack"]
-
-[editable path="TouchscreenUi"]

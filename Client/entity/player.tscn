@@ -10,6 +10,7 @@
 [ext_resource type="AudioStream" uid="uid://ca5na3rpx1fru" path="res://assets/player/audio/footstep_concrete_002.ogg" id="9_step2"]
 [ext_resource type="PackedScene" uid="uid://c2dp4v0sqt3fp" path="res://assets/player/vfx/jump_particles.tscn" id="10_jump"]
 [ext_resource type="PackedScene" uid="uid://clufifu3bdsfu" path="res://assets/player/vfx/land_particles.tscn" id="11_land"]
+[ext_resource type="PackedScene" path="res://assets/fps/fps_arms/arms_view.tscn" id="12_arms"]
 
 [sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_footstep"]
 random_pitch = 1.2
@@ -43,14 +44,10 @@ _targetNodePosition = NodePath("..")
 _targetNodeRotation = NodePath("..")
 metadata/_custom_type_script = "uid://dgbo3w1kixhiy"
 
-[node name="Camera3D" type="Camera3D" parent="." unique_id=1560367605]
-transform = Transform3D(1, 0, 0, 0, 0.49999997, 0.86602545, 0, -0.86602545, 0.49999997, 0, 50, 29)
-current = true
-fov = 20.0
-
-[node name="CameraViewBehavior" type="Node" parent="." unique_id=1616736107 node_paths=PackedStringArray("_camera")]
+[node name="CameraViewBehavior" type="Node" parent="." unique_id=1616736107 node_paths=PackedStringArray("_visualRoot")]
 script = ExtResource("3_camera")
-_camera = NodePath("../Camera3D")
+_visualRoot = NodePath("../VisualRoot")
+_armsScene = ExtResource("12_arms")
 metadata/_custom_type_script = "uid://bbephpp4drco4"
 
 [node name="PlayerPresentationBehavior" type="Node" parent="." unique_id=2011610947 node_paths=PackedStringArray("_visualRoot", "_skin", "_footstepAudio", "_impactAudio")]

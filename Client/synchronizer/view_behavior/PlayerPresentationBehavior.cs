@@ -69,7 +69,9 @@ public partial class PlayerPresentationBehavior : EntityBehavior {
 		var isAttacking = TryFindLatestAttack(entity, out var attackAim, out var attackTick);
 		var delta = (float)GetProcessDeltaTime();
 
-		if (isAttacking) {
+		if (input.FirstPerson) {
+			_targetYaw = input.LookYaw.ToFloat() + Mathf.Pi;
+		} else if (isAttacking) {
 			_targetYaw = -attackAim.Orthogonal().Angle() + _skin.AimYawOffsetRadians;
 		} else if (isMoving) {
 			_targetYaw = -movementInput.Orthogonal().Angle();
@@ -128,7 +130,7 @@ public partial class PlayerPresentationBehavior : EntityBehavior {
 			ref readonly var pending = ref shot.Read<PendingShot>();
 			if (pending.AttackTick > attackTick) {
 				attackTick = pending.AttackTick;
-				aim = new Vector2(pending.Aim.X.ToFloat(), pending.Aim.Y.ToFloat());
+				aim = new Vector2(pending.Aim.X.ToFloat(), pending.Aim.Z.ToFloat());
 			}
 		}
 		return attackTick >= 0;

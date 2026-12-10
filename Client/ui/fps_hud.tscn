@@ -1,0 +1,101 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/FpsTouchControls.cs" id="1_touch"]
+
+[sub_resource type="StyleBoxFlat" id="TouchButton"]
+bg_color = Color(0.08, 0.08, 0.1, 0.5)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(1, 1, 1, 0.6)
+corner_radius_top_left = 90
+corner_radius_top_right = 90
+corner_radius_bottom_left = 90
+corner_radius_bottom_right = 90
+corner_detail = 16
+
+[node name="FpsHud" type="CanvasLayer"]
+layer = 2
+
+[node name="Crosshair" type="Label" parent="."]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -12.0
+offset_top = -16.0
+offset_right = 12.0
+offset_bottom = 16.0
+mouse_filter = 2
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 1)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 24
+text = "+"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Controls" type="Label" parent="."]
+offset_left = 20.0
+offset_top = 20.0
+offset_right = 620.0
+offset_bottom = 54.0
+mouse_filter = 2
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 1)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+text = "WASD move • Space jump • Left mouse fire • Esc release mouse"
+
+[node name="TouchControls" type="Control" parent="." node_paths=PackedStringArray("_fireButton", "_jumpButton", "_desktopHint")]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("1_touch")
+_fireButton = NodePath("Fire")
+_jumpButton = NodePath("Jump")
+_desktopHint = NodePath("../Controls")
+
+[node name="Fire" type="Panel" parent="TouchControls"]
+offset_left = 1660.0
+offset_top = 800.0
+offset_right = 1840.0
+offset_bottom = 980.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("TouchButton")
+
+[node name="Label" type="Label" parent="TouchControls/Fire"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 30
+text = "FIRE"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Jump" type="Panel" parent="TouchControls"]
+offset_left = 1675.0
+offset_top = 600.0
+offset_right = 1825.0
+offset_bottom = 750.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("TouchButton")
+
+[node name="Label" type="Label" parent="TouchControls/Jump"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 26
+text = "JUMP"
+horizontal_alignment = 1
+vertical_alignment = 1

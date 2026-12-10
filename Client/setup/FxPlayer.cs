@@ -19,14 +19,16 @@ public partial class FxPlayer : Node, IFxPlayer {
 	public void Play(in FxEvent fx, int ageTicks) {
 		switch (fx.Kind) {
 			case FxKind.AttackStarted:
-				PlaySfx(_attackSound, ageTicks);
 				break;
 			case FxKind.ProjectileHit:
 				PlaySfx(_hitSound, ageTicks);
 				SpawnVfx(_hitVfx, fx.Position, ToGodot(fx.Direction), ageTicks);
 				break;
 			case FxKind.ShotReleased:
-				// Reserved for a muzzle flash.
+				// Remote gunfire conveys gameplay information, even when a correction arrives late.
+				PlaySfx(_attackSound, fx.Channel == CLNT.Channel ? ageTicks : 0);
+				if (fx.Channel == CLNT.Channel)
+					CameraViewBehavior.Local?.Fire();
 				break;
 		}
 	}
