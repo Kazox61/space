@@ -510,12 +510,10 @@ public static partial class Program {
 		Console.WriteLine($"  last step phases (ms):{phases}");
 
 		var snapshot = W.Serializer.CreateWorldSnapshot();
-		var moverSnapshot = (FWorldTransform[])movers.Clone();
 		double Burst(int ticks) {
 			var best = double.MaxValue;
 			// Best of several runs: the budget concerns the work, not scheduler noise.
 			for (var run = 0; run < 5; run++) {
-				Array.Copy(moverSnapshot, movers, movers.Length);
 				var burst = Stopwatch.StartNew();
 				W.Serializer.LoadWorldSnapshot(snapshot, hardReset: true);
 				for (var tick = 0; tick < ticks; tick++) {

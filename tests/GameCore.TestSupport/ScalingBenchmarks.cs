@@ -105,10 +105,8 @@ public static partial class Program {
 			W.Serializer.LoadWorldSnapshot(snapshot, hardReset: true);
 		}
 		var loadMs = loadTimer.Elapsed.TotalMilliseconds / snapshotRuns;
-		var moverSnapshot = (FWorldTransform[])movers.Clone();
 		var burstMs = double.MaxValue;
 		for (var run = 0; run < 3; run++) {
-			Array.Copy(moverSnapshot, movers, movers.Length);
 			var burst = Stopwatch.StartNew();
 			W.Serializer.LoadWorldSnapshot(snapshot, hardReset: true);
 			for (var i = 0; i < ScalingBurstTicks; i++) {
