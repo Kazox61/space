@@ -12,53 +12,76 @@ namespace PhysicsSmokeTest;
 public static partial class Program {
 	private const int NavBenchCharacters = 16;
 
-	// Release-build budgets for NavBenchCharacters characters that all re-plan every tick,
-	// on top of the same session without navigation.
+	// Release-build budgets for planning and steering (NavAgentSystem) of NavBenchCharacters characters
+	// that all re-plan every tick.
 	private const double NavRegularTickBudgetMs = 1.0;
 	private const double NavTypicalRollbackBudgetMs = 8.0;
 	private const double NavFullRollbackBudgetMs = 33.3;
+
+	// Release-build budgets for the whole session with that crowd. The characters chase the same players
+	// and push each other, so this is mostly their physics. About 1.6x what a CI runner measures.
+	private const double CrowdRegularTickBudgetMs = 1.0;
+	private const double CrowdTypicalRollbackBudgetMs = 20.0;
+	private const double CrowdFullRollbackBudgetMs = 80.0;
 	private const int NavFullRollbackTicks = FullRollbackTicks - 10; // The input ring rejects the oldest tick at full capacity.
 
 	/// <summary>
 	/// Times regular ticks and rollback bursts of <see cref="TypicalRollbackTicks"/> and
-	/// <see cref="NavFullRollbackTicks"/> ticks, forced by a late remote input, with and without the
-	/// navmesh. Returns whether the navigation share stays within its budgets.
+	/// <see cref="NavFullRollbackTicks"/> ticks, forced by a late remote input, with a crowd of
+	/// navigating characters. Navigation is timed directly around <see cref="NavAgentSystem"/>, so the
+	/// crowd's physics does not count as navigation. Returns whether both stay within their budgets.
 	/// </summary>
 	internal static bool BenchNavigationBudgets() {
 		Console.WriteLine("--- BenchNavigationBudgets ---");
-		var level = FindSampleLevel();
-		var baseline = MeasureNavigationScene(level.WithNavigation(null));
-		var navigation = MeasureNavigationScene(level);
+		var timing = MeasureNavigationScene(FindSampleLevel());
 
 		var ok = true;
-		void Report(string label, double withNav, double withoutNav, double budget) {
-			var cost = withNav - withoutNav;
-			var pass = cost <= budget;
+		void Report(string label, double value, double budget) {
+			var pass = value <= budget;
 			ok &= pass;
-			Console.WriteLine($"  {(pass ? "within" : "OVER ")} {label}: {withNav:F3} ms with navigation, {withoutNav:F3} ms without, navigation {cost:F3} ms (budget {budget:F1} ms)");
+			Console.WriteLine($"  {(pass ? "within" : "OVER ")} {label}: {value:F3} ms (budget {budget:F1} ms)");
 		}
-		Console.WriteLine($"  {NavBenchCharacters} characters re-planning every tick; {navigation.Plans} plans per regular tick on average");
-		Report("regular tick (average)", navigation.Tick, baseline.Tick, NavRegularTickBudgetMs);
-		Report($"typical rollback burst ({TypicalRollbackTicks} ticks)", navigation.TypicalBurst, baseline.TypicalBurst, NavTypicalRollbackBudgetMs);
-		Report($"full rollback burst ({NavFullRollbackTicks} ticks)", navigation.FullBurst, baseline.FullBurst, NavFullRollbackBudgetMs);
+		Console.WriteLine($"  {NavBenchCharacters} characters re-planning every tick; {timing.Plans} plans per regular tick on average");
+		Report("navigation, regular tick (average)", timing.Tick.Navigation, NavRegularTickBudgetMs);
+		Report($"navigation, typical rollback burst ({TypicalRollbackTicks} ticks)", timing.TypicalBurst.Navigation, NavTypicalRollbackBudgetMs);
+		Report($"navigation, full rollback burst ({NavFullRollbackTicks} ticks)", timing.FullBurst.Navigation, NavFullRollbackBudgetMs);
+		Report("whole crowd, regular tick (average)", timing.Tick.Total, CrowdRegularTickBudgetMs);
+		Report($"whole crowd, typical rollback burst ({TypicalRollbackTicks} ticks)", timing.TypicalBurst.Total, CrowdTypicalRollbackBudgetMs);
+		Report($"whole crowd, full rollback burst ({NavFullRollbackTicks} ticks)", timing.FullBurst.Total, CrowdFullRollbackBudgetMs);
 		return ok;
 	}
 
-	private readonly record struct NavigationSceneTiming(double Tick, double TypicalBurst, double FullBurst, double Plans);
+	private readonly record struct CrowdTiming(double Total, double Navigation);
+
+	private readonly record struct NavigationSceneTiming(CrowdTiming Tick, CrowdTiming TypicalBurst, CrowdTiming FullBurst, double Plans);
+
+	private static readonly Stopwatch _navigationTime = new();
+
+	private struct NavigationTimerStart : ISystem {
+		public void Update() => _navigationTime.Start();
+	}
+
+	private struct NavigationTimerStop : ISystem {
+		public void Update() => _navigationTime.Stop();
+	}
+
+	/// <summary>Brackets NavAgentSystem (order 5): systems of equal order run in registration order, and these come last.</summary>
+	private static void AddNavigationTimers() {
+		Systems.Add(new NavigationTimerStart(), order: 4);
+		Systems.Add(new NavigationTimerStop(), order: 5);
+	}
 
 	private static NavigationSceneTiming MeasureNavigationScene(LevelData level) {
 		S.Create(SimulationType.AutomaticRollbacks, GameSessionSetup.SessionConfig);
 		S.Types().Signal<PlayerConnectedSignal>().Signal<PlayerDisconnectedSignal>();
 		GameSessionSetup.Register();
 		S.Initialize();
-		GameWorldSetup.CreateAndInitialize(level);
+		GameWorldSetup.CreateAndInitialize(level, AddNavigationTimers);
 		_systemsCreated = true;
 		try {
 			W.NewEntity(new Player { PlayerGuid = Guid.NewGuid(), InputChannel = LocalChannel });
 			W.NewEntity(new Player { PlayerGuid = Guid.NewGuid(), InputChannel = RemoteChannel });
-			if (level.Navigation is not null) {
-				SpawnBenchCharacters();
-			}
+			SpawnBenchCharacters();
 			S.SaveFrame();
 			RollbackObserver = new BenchTickCounter();
 
@@ -68,6 +91,7 @@ public static partial class Program {
 			}
 			const int sampleTicks = 600;
 			var plans = 0;
+			_navigationTime.Reset();
 			var sw = Stopwatch.StartNew();
 			for (var i = 0; i < sampleTicks; i++) {
 				StepBenchTick();
@@ -79,12 +103,12 @@ public static partial class Program {
 					sw.Start();
 				}
 			}
-			var tick = sw.Elapsed.TotalMilliseconds / sampleTicks;
+			var tick = new CrowdTiming(sw.Elapsed.TotalMilliseconds / sampleTicks, _navigationTime.Elapsed.TotalMilliseconds / sampleTicks);
 
 			// The remote player's input for the last `ticks` ticks arrives all at once, as after a network
 			// stall, and differs from what was predicted, so the session re-simulates that whole window.
-			double Burst(int ticks) {
-				var best = double.MaxValue;
+			CrowdTiming Burst(int ticks) {
+				var best = new CrowdTiming(double.MaxValue, 0);
 				for (var run = 0; run < 5; run++) {
 					for (var i = 0; i < 5; i++) {
 						StepBenchTick();
@@ -101,9 +125,13 @@ public static partial class Program {
 						}
 					}
 					var resimulatedBefore = _benchResimulatedTicks;
+					_navigationTime.Reset();
 					var burst = Stopwatch.StartNew();
 					S.FastForwardToTick(now);
-					best = Math.Min(best, burst.Elapsed.TotalMilliseconds);
+					var total = burst.Elapsed.TotalMilliseconds;
+					if (total < best.Total) {
+						best = new CrowdTiming(total, _navigationTime.Elapsed.TotalMilliseconds);
+					}
 					if (_benchResimulatedTicks - resimulatedBefore != ticks) {
 						throw new InvalidOperationException($"expected a {ticks}-tick re-simulation, got {_benchResimulatedTicks - resimulatedBefore}");
 					}

@@ -1,0 +1,28 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://synchronizer/EntityView.cs" id="1_view"]
+[ext_resource type="Script" path="res://synchronizer/view_behavior/TransformViewBehavior.cs" id="2_transform"]
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="toon_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="toon_curve"]
+
+[sub_resource type="ShaderMaterial" id="Material_barrel"]
+render_priority = 0
+shader = ExtResource("toon_shader")
+shader_parameter/albedo_color = Color(0.85, 0.12, 0.06, 1)
+shader_parameter/shadown_curve = ExtResource("toon_curve")
+
+[sub_resource type="BoxMesh" id="Mesh_barrel"]
+size = Vector3(0.8, 1.2, 0.8)
+
+[node name="ExplosiveBarrel" type="Node3D" node_paths=PackedStringArray("_entityBehaviours")]
+script = ExtResource("1_view")
+_entityBehaviours = [NodePath("TransformViewBehavior")]
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+material_override = SubResource("Material_barrel")
+mesh = SubResource("Mesh_barrel")
+
+[node name="TransformViewBehavior" type="Node" parent="." node_paths=PackedStringArray("_targetNodePosition", "_targetNodeRotation")]
+script = ExtResource("2_transform")
+_targetNodePosition = NodePath("..")
+_targetNodeRotation = NodePath("..")

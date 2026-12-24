@@ -53,9 +53,8 @@ public static class B3Config {
 
 	/// <summary>
 	/// The maximum number of points to use for shape cast proxies (swept point cloud). Box3D uses its
-	/// hull vertex limit (64); GameCore hulls are boxes (8 corners), and proxies store their points
-	/// inline, so the limit matches the largest supported shape instead. Raise it together with
-	/// general convex hull support.
+	/// hull vertex limit (64); GameCore proxies store their points inline,
+	/// so the limit matches a box instead. A proxy of a <see cref="ConvexHull"/> refers to the hull's own points.
 	/// </summary>
 	public const int MaxShapeCastPoints = 8;
 

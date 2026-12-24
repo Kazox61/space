@@ -2,9 +2,14 @@
 
 [ext_resource type="Script" uid="uid://cip1dwd0y0jcp" path="res://synchronizer/EntityView.cs" id="1_box01"]
 [ext_resource type="Script" uid="uid://dgbo3w1kixhiy" path="res://synchronizer/view_behavior/TransformViewBehavior.cs" id="2_box02"]
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="toon_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="toon_curve"]
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_box01"]
-albedo_color = Color(1, 0.6, 0, 1)
+[sub_resource type="ShaderMaterial" id="StandardMaterial3D_box01"]
+render_priority = 0
+shader = ExtResource("toon_shader")
+shader_parameter/albedo_color = Color(1, 0.6, 0, 1)
+shader_parameter/shadown_curve = ExtResource("toon_curve")
 
 [sub_resource type="BoxMesh" id="BoxMesh_box01"]
 size = Vector3(4, 1, 4)

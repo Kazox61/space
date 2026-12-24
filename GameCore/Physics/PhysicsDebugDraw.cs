@@ -122,6 +122,15 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 							FQuaternion.Normalize(bodyTransform.Rotation * shape.HullShape.Rotation)),
 						shape.HullShape.HalfExtents, color);
 					break;
+				case ShapeType.Convex: {
+					var hull = shape.Convex;
+					foreach (var edge in hull.Edges) {
+						draw.DrawSegment(
+							FWorldTransform.TransformPoint(bodyTransform, hull.Points[edge.V0]),
+							FWorldTransform.TransformPoint(bodyTransform, hull.Points[edge.V1]), color);
+					}
+					break;
+				}
 			}
 		}
 

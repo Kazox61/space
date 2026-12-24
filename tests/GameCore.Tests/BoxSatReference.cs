@@ -6,7 +6,7 @@ using Fixed32;
 namespace Space.GameCore.Tests;
 
 /// <summary>
-/// Frozen pre-B box SAT, including the large-ground support fix. Only the unchanged contact
+/// Frozen pre-B box SAT, including the large-ground support and edge direction fixes. Only the unchanged contact
 /// builders/transforms are shared (through test-only delegates); no production SAT query is used.
 /// Keep the repeated arithmetic here: this is the differential oracle, not a second optimized path.
 /// </summary>
@@ -122,7 +122,7 @@ internal static class BoxSatReference {
 				var vA = Hull.Faces[edgeA.FaceB].Normal;
 				if (!IsMinkowskiFace(uA, vA, eA, uB, vB, eB))
 					continue;
-				if (!TryEdgeAxis(heA, centerB, rotationB, heB, eA, eB, out var separation))
+				if (!TryEdgeAxis(heA, centerB, rotationB, heB, uA + vA, eA, eB, out var separation))
 					continue;
 				if (separation > best.Separation)
 					best = (separation, i, j);
@@ -138,11 +138,11 @@ internal static class BoxSatReference {
 		var dba = FVector3.Dot(vB, normEA);
 		var adc = -FVector3.Dot(uA, normEB);
 		var bdc = -FVector3.Dot(vA, normEB);
-		var epsilon = FP.FromRatio(1, 100);
+		var epsilon = FP.FromRatio(1, 1000);
 		return cba * dba < -epsilon && adc * bdc < -epsilon && cba * bdc > epsilon;
 	}
 
-	private static bool TryEdgeAxis(FVector3 heA, FVector3 centerB, FQuaternion rotationB, FVector3 heB, FVector3 eA, FVector3 eB, out FP separation) {
+	private static bool TryEdgeAxis(FVector3 heA, FVector3 centerB, FQuaternion rotationB, FVector3 heB, FVector3 outwardA, FVector3 eA, FVector3 eB, out FP separation) {
 		var u = FVector3.Cross(FVector3.NormalizeSafe(eA), FVector3.NormalizeSafe(eB));
 		var lengthSqr = FVector3.LengthSqr(u);
 		var toleranceSqr = FP.FromRatio(25, 1000000);
@@ -151,7 +151,7 @@ internal static class BoxSatReference {
 			return false;
 		}
 		var n = u / FP.Sqrt(lengthSqr);
-		if (FVector3.Dot(n, centerB) < FP.Zero)
+		if (FVector3.Dot(n, outwardA) < FP.Zero)
 			n = -n;
 		var offsetA = FVector3.Dot(FVector3.AbsComponents(n), heA);
 		var supportLocal = Hull.SupportLocal(heB, FQuaternion.Inverse(rotationB) * -n);

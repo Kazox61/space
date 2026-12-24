@@ -106,6 +106,20 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			FinishGeometryChange(shapeEntity, bodyEntity, ref shape, broadPhase);
 		}
 
+		public static void SetConvex(W.Entity shapeEntity, ConvexHull hull) {
+			var owner = RequireOwner(shapeEntity);
+			var candidate = RequireShape(shapeEntity);
+			candidate.Type = ShapeType.Convex;
+			candidate.ConvexId = hull.Id;
+			ValidateCandidate(candidate, owner, nameof(hull));
+			ValidateBodyMassChange(shapeEntity, owner, candidate);
+			var bodyEntity = PrepareGeometryChange(shapeEntity, out var broadPhase);
+			ref var shape = ref RequireShape(shapeEntity);
+			shape.Type = ShapeType.Convex;
+			shape.ConvexId = hull.Id;
+			FinishGeometryChange(shapeEntity, bodyEntity, ref shape, broadPhase);
+		}
+
 		public static void SetBox(W.Entity shapeEntity, FVector3 center, FVector3 halfExtents) =>
 			SetHull(shapeEntity, Hull.MakeBox(halfExtents, center));
 

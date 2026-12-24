@@ -5,7 +5,7 @@ namespace Space.GameCore;
 
 public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, IWorldType {
 	/// <summary>
-	/// Counts the character <see cref="SensorProxy"/> capsules on each pressure plate from sensor
+	/// Counts the character trigger capsules (see <see cref="CharacterMoverOperations"/>) on each pressure plate from sensor
 	/// begin/end events, and toggles every door of the plate's zone when the first one steps on.
 	/// Runs after <see cref="ContactSystem"/> in the same tick. The occupancy lives in
 	/// <see cref="PressurePlateState"/> and the touching state in the snapshotted contact, so a
@@ -48,11 +48,11 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 		}
 
-		/// <summary>The sensor's owner, when the visitor is a character's <see cref="SensorProxy"/>.</summary>
+		/// <summary>The sensor's owner, when the visitor is a character (a body with a <see cref="Mover"/>).</summary>
 		private static bool TryResolvePlate(EntityGID sensorShape, EntityGID visitorShape, out W.Entity plate) {
 			return TryResolveOwner(sensorShape, out plate)
 				&& TryResolveOwner(visitorShape, out var visitor)
-				&& visitor.Has<SensorProxy>();
+				&& visitor.Has<Mover>();
 		}
 
 		private static bool TryResolveOwner(EntityGID shapeGid, out W.Entity owner) {

@@ -42,7 +42,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 					return;
 				}
 
-				if (!TryGetBody(entityA, out var bodyA) || !TryGetBody(entityB, out var bodyB)) {
+				if (!TryGetBody(contact.BodyA, out var bodyA) || !TryGetBody(contact.BodyB, out var bodyB)) {
 					return;
 				}
 				ref readonly var bodyDataA = ref bodyA.Read<Body>()!; // TryGetBody only resolves entities with Body.
@@ -88,9 +88,18 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 						rt.Pending.BoxSatEdgeHits++;
 						break;
 				}
+				// box3d's pre-solve: game code may disable a solid contact for this tick (one-way platforms).
+				if (manifold.PointCount > 0 && !contact.IsSensorContact
+					&& !PhysicsCallbacks.AllowContact(shapeDataA, shapeDataB, entityA.GID, entityB.GID,
+						Fixed.FWorldTransform.TransformPoint(xfA, manifold.GetPoint(0).Point), xfA.Rotation * manifold.Normal)) {
+					manifold = default;
+				}
 				MatchManifoldPoints(oldManifold, ref manifold);
 				var wasTouching = contact.Touching;
-				var isTouching = manifold.PointCount > 0 && manifold.MinSeparation() <= FP.Zero;
+				// A touching contact that carried a force last step still touches, even when it now sits just
+				// above the surface; otherwise resting contacts would flicker between end and begin.
+				var isTouching = manifold.PointCount > 0
+					&& (manifold.MinSeparation() <= FP.Zero || (wasTouching && oldManifold.HasNormalImpulse()));
 				contact.Manifold = manifold;
 				contact.Touching = isTouching;
 				contact.EnableContactEvents = !contact.IsSensorContact && (shapeDataA.EnableContactEvents || shapeDataB.EnableContactEvents);
@@ -163,12 +172,8 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 		}
 
-		private static bool TryGetBody(W.Entity shapeEntity, out W.Entity bodyEntity) {
-			bodyEntity = default;
-			return shapeEntity.Has<W.Link<BodyOwner>>()
-				&& shapeEntity.Read<W.Link<BodyOwner>>().Value.TryUnpack<TWorld>(out bodyEntity)
-				&& bodyEntity.Has<Body>();
-		}
+		private static bool TryGetBody(EntityGID bodyGid, out W.Entity bodyEntity) =>
+			bodyGid.TryUnpack<TWorld>(out bodyEntity) && bodyEntity.Has<Body>();
 
 		internal static bool TryCreateContact(EntityGID a, EntityGID b) {
 			if (!a.TryUnpack<TWorld>(out var entityA) || !b.TryUnpack<TWorld>(out var entityB)) {
@@ -201,6 +206,10 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				|| (!needsContactEvents && !needsSensorEvents && bodyA.Read<Body>().Type != BodyType.Dynamic && bodyB.Read<Body>().Type != BodyType.Dynamic)) {
 				return false;
 			}
+			// Joints may forbid collision between the bodies they connect (box3d's b3ShouldShapesCollide joint check).
+			if (!JointOperations.ShouldBodiesCollide(ownerA.Value, ownerB.Value)) {
+				return false;
+			}
 			var isEventOnly = bodyA.Read<Body>().Type != BodyType.Dynamic && bodyB.Read<Body>().Type != BodyType.Dynamic;
 
 			PhysicsRuntime.Get().Pending.PairsCreated++;
@@ -210,6 +219,8 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				new Contact {
 					ShapeA = a,
 					ShapeB = b,
+					BodyA = ownerA.Value,
+					BodyB = ownerB.Value,
 					EnableContactEvents = needsContactEvents,
 					EnableSensorEvents = needsSensorEvents,
 					IsSensorContact = isSensorContact,

@@ -47,6 +47,12 @@ internal static class LevelDataValidation {
 		[BodyType.Dynamic]
 	);
 
+	private static readonly TypeRules s_explosiveBarrel = new(
+		[LevelEntityComponentKind.Health, LevelEntityComponentKind.Body, LevelEntityComponentKind.BoxShape, LevelEntityComponentKind.View],
+		[LevelEntityComponentKind.Loot, LevelEntityComponentKind.Navigation, LevelEntityComponentKind.ZoneLink, LevelEntityComponentKind.DoorMotion, LevelEntityComponentKind.RailMotion, LevelEntityComponentKind.SphereShape],
+		[BodyType.Dynamic]
+	);
+
 	public static void Validate(in EntityPlacement placement) {
 		if (string.IsNullOrWhiteSpace(placement.SourcePath)) {
 			throw new InvalidDataException("Level entity source path is required.");
@@ -58,6 +64,7 @@ internal static class LevelDataValidation {
 			LevelEntityType.PressurePlate => s_pressurePlate,
 			LevelEntityType.Platform => s_platform,
 			LevelEntityType.Sphere => s_sphere,
+			LevelEntityType.ExplosiveBarrel => s_explosiveBarrel,
 			_ => throw new InvalidDataException($"{placement.SourcePath}: unsupported entity type {placement.Type}."),
 		};
 		var components = placement.Components;

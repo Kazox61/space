@@ -83,7 +83,7 @@ internal static class BoxSatCacheReference {
 		var dba = FVector3.Dot(q * Hull.Faces[eb.FaceB].Normal, da);
 		var adc = -FVector3.Dot(Hull.Faces[ea.FaceA].Normal, db);
 		var bdc = -FVector3.Dot(Hull.Faces[ea.FaceB].Normal, db);
-		var epsilon = FP.FromRatio(1, 100);
+		var epsilon = FP.FromRatio(1, 1000);
 		if (!(cba * dba < -epsilon && adc * bdc < -epsilon && cba * bdc > epsilon))
 			return BoxSatResult.FullSearch;
 		var axis = FVector3.Cross(da, db);
@@ -91,7 +91,7 @@ internal static class BoxSatCacheReference {
 		if (length < FP.FromRatio(25, 1000000) || length < FP.CalculationsEpsilonSqr)
 			return BoxSatResult.FullSearch;
 		axis /= FP.Sqrt(length);
-		if (FVector3.Dot(axis, p) < FP.Zero)
+		if (FVector3.Dot(axis, Hull.Faces[ea.FaceA].Normal + Hull.Faces[ea.FaceB].Normal) < FP.Zero)
 			axis = -axis;
 		var supportB = p + q * Hull.SupportLocal(b, FQuaternion.Inverse(q) * -axis);
 		separation = FVector3.Dot(axis, supportB) - FVector3.Dot(FVector3.AbsComponents(axis), a);

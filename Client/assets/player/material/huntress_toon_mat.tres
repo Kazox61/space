@@ -1,0 +1,12 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/player/model/huntress_locomotion_hunter_texture.png" id="1_texture"]
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="2_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="3_curve"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("2_shader")
+shader_parameter/albedo_sampler = ExtResource("1_texture")
+shader_parameter/shadown_curve = ExtResource("3_curve")
+shader_parameter/rim_light_intensity = 0.3

@@ -72,13 +72,21 @@ public struct Body : IComponent, IComponentConfig<Body> {
 	/// <summary>Rotation accumulated since the start of the current step.</summary>
 	internal FQuaternion DeltaRotation;
 
+	/// <summary>
+	/// Continuous collision stopped this body short during the last step (box3d's b3_hadTimeOfImpact).
+	/// The next step solves its contacts rigidly. Part of the snapshot, because it spans two ticks.
+	/// </summary>
+	internal bool HadTimeOfImpact;
+
 	/// <summary>Box3D's default sleep threshold (0.05 m/s), scaled by the configured length units.</summary>
 	public static FP DefaultSleepThreshold => FP.FromRatio(5, 100) * B3Config.GetLengthUnitsPerMeter();
 
 	/// <summary>Whether all rotational axes are locked, meaning the body has effectively fixed rotation.</summary>
 	public readonly bool HasFixedRotation => MotionLocks is { AngularX: true, AngularY: true, AngularZ: true };
 
+	// Raw unmanaged layout changed with HadTimeOfImpact (v1). Old peers/snapshots must not read it as v0.
 	public ComponentTypeConfig<Body> Config() => new(
+		version: 1,
 		defaultValue: new Body {
 			GravityScale = FP.One,
 			EnableSleep = true,

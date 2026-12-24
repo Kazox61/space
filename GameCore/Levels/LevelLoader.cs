@@ -23,6 +23,8 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 			LevelDataValidation.ValidateZoneLinks(level.Entities, level.NavZones);
 			var zoneIds = level.NavZones.Select(static zone => zone.Id).Order(StringComparer.Ordinal).ToArray();
+			// Barrels are numbered in level order, the same on every peer, to key their explosion effect.
+			ushort barrelKey = 0;
 
 			// Static geometry first, then zones, then the rest, so entity ids stay in this order.
 			foreach (var placement in level.Entities) {
@@ -42,6 +44,9 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 						break;
 					case LevelEntityType.Sphere:
 						SpawnSphere(placement);
+						break;
+					case LevelEntityType.ExplosiveBarrel:
+						SpawnExplosiveBarrel(placement, barrelKey++);
 						break;
 					case LevelEntityType.Door:
 						SpawnDoor(placement, ZoneIndex(zoneIds, placement));
@@ -72,6 +77,20 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			BodyOperations.CreateBody(crate, components.Body!.Value, placement.Transform);
 
 			ShapeFactory.CreateShape(crate, LevelShapeFactory.Create(components));
+		}
+
+		private static void SpawnExplosiveBarrel(in EntityPlacement placement, ushort key) {
+			var components = placement.Components;
+			var barrel = W.NewEntity(new ExplosiveBarrel {
+				InitialHealth = components.Health!.Value,
+				View = components.View!.Value,
+				Key = key,
+			});
+			var transform = new Transform();
+			transform.SetFromWorldTransform(placement.Transform);
+			barrel.Set(transform);
+			BodyOperations.CreateBody(barrel, components.Body!.Value, placement.Transform);
+			ShapeFactory.CreateShape(barrel, LevelShapeFactory.Create(components));
 		}
 
 		private static void SpawnSphere(in EntityPlacement placement) {

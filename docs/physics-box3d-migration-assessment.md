@@ -71,7 +71,7 @@ Important implementation locations include:
 | Area | GameCore status | Box3D reference |
 | --- | --- | --- |
 | Sphere, capsule, and box collision | Implemented | `box3d/src/convex_manifold.c` |
-| General convex hulls | Missing; GameCore `Hull` is box-only | `box3d/src/hull.c` |
+| General convex hulls | Engine support in `ConvexHull` (up to 32 vertices); levels cannot author them yet. `Hull` stays box-only | `box3d/src/hull.c` |
 | Dynamic broad phase | Implemented, simplified | `box3d/src/broad_phase.c` |
 | Contact solver | Implemented, single-threaded subset | `box3d/src/contact_solver.c` |
 | Character mover | Largely implemented | `box3d/src/mover.c` |
@@ -691,9 +691,11 @@ Phase 3 (contact persistence and events) is implemented:
 - Capsule refinement: near-parallel capsule pairs clip their core segments and
   produce two independently identified contact points, with the single-point path
   retained for non-parallel and endpoint cases.
-- Contact semantics: `Contact.Touching` now means physical overlap (separation at
-  or below zero). Positive-separation manifolds remain available to the speculative
-  solver without producing begin-touch notifications. Non-dynamic gameplay pairs
+- Contact semantics: `Contact.Touching` means physical overlap (separation at or
+  below zero) or a contact the solver pushed on, so a rebound that starts and ends
+  between two ticks still reports one begin and one end. Positive-separation
+  manifolds that carry no impulse remain available to the speculative solver
+  without producing begin-touch notifications. Non-dynamic gameplay pairs
   enabled for events are explicitly event-only and never enter rigid response.
 - Event contracts: ordinary begin/end events require `EnableContactEvents`.
   Sensor pairs use dedicated `SensorBeginTouchEvent` and `SensorEndTouchEvent`
@@ -728,9 +730,12 @@ Phase 4 (game-critical CCD and queries) is implemented:
   sensors and bullet/bullet pairs are excluded, and candidate processing is stable by
   shape GID. Predicted fast-body proxies use a rotation-independent bound around the
   center-of-mass path, so broad-phase discovery includes angular and linear motion.
-- Impact response: the earliest TOI clips both translation and rotation. Inward point
-  velocity is removed using both bodies' linear and angular velocities. This is the
-  intended projectile/anti-tunneling response, not a full impulse solve at TOI.
+- Impact response: the earliest TOI clips both translation and rotation. Like box3d, a
+  dynamic body keeps its velocity (minus the gravity of the cut-off time) and sets
+  `Body.HadTimeOfImpact`; the next step solves the contact rigidly with the full
+  approach speed, which gives restitution, contact events and the impulse on the
+  target. A kinematic bullet cannot be stopped by a contact, so its inward point
+  velocity is removed at the impact instead.
 - Projectile integration: spawned projectiles are bullets. CCD impacts use a
   dedicated `ContinuousHitEvent` rather than synthesizing ordinary contact state;
   its payload now includes fraction, point, and target-to-bullet normal.
@@ -756,8 +761,8 @@ Phase 4 (game-critical CCD and queries) is implemented:
   and ground-probe filtering in Debug and Release.
 
 The CCD stage deliberately remains narrower than Box3D's full continuous solver: it
-does not create a contact island or solve friction, restitution, or reciprocal impact
-impulses at TOI. Sensors also remain excluded from CCD. Those behaviors should only be
+does not create a contact island at TOI, and impacts of dynamic bodies are solved one
+step later by the ordinary contact. Sensors also remain excluded from CCD. Those behaviors should only be
 expanded if non-projectile gameplay requires physically persistent fast bodies.
 
 ## Phase 5 Implementation Status
@@ -819,7 +824,7 @@ Phase 6 (scale and observability) is implemented:
 
 - Allocation-free hot paths: `ShapeProxy` stores up to 8 points inline and
   `SimplexCache` stores its indices inline. `B3Config.MaxShapeCastPoints` is
-  now 8, the largest supported shape, and should be raised with general hulls.
+  now 8, a box; a proxy of a general `ConvexHull` refers to the hull's own points.
   Box clipping and manifold reduction use `stackalloc` buffers.
   `BroadPhase.UpdatePairs` uses a cached static tree callback instead of
   per-proxy closures. Contact lifecycle, world queries, and the character mover

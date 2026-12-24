@@ -138,8 +138,9 @@ public sealed class PhysicsToyTests {
 		var playerGid = SpawnPlayer();
 		Step(60);
 		Assert.That(playerGid.TryUnpack<PhysicsToyWorld>(out var player), Is.True);
+		// Three units per second for one second, minus the mover joint's short ramp-up to belt speed.
 		Assert.Multiple(() => {
-			Assert.That(F.FConversions.ToDouble(player.Read<Transform>().Position.Z), Is.GreaterThan(2.8));
+			Assert.That(F.FConversions.ToDouble(player.Read<Transform>().Position.Z), Is.GreaterThan(2.7));
 			Assert.That(player.Read<Mover>().Grounded, Is.True);
 		});
 	}
@@ -209,7 +210,7 @@ public sealed class PhysicsToyTests {
 		player.Ref<Transform>().Position = new F.FVector3(F.FP.Zero, F.FP.Two, F.FP.Zero);
 		Step(1);
 		Assert.That(gid.TryUnpack<PhysicsToyWorld>(out player), Is.True);
-		Assert.That(player.Read<Mover>().Velocity.Y, Is.LessThan(FP.Zero), "a nearby pad is not contact");
+		Assert.That(player.Read<Body>().LinearVelocity.Y, Is.LessThan(FP.Zero), "a nearby pad is not contact");
 		var launched = false;
 		for (var tick = 0; tick < 60 && !launched; tick++) {
 			Step(1);
@@ -229,11 +230,13 @@ public sealed class PhysicsToyTests {
 		NavTestSession.CreateWorld<PhysicsToyWorld>(new LevelData([ramp]));
 		Step(1);
 		var center = ramp.Transform.Position + ramp.Transform.Rotation * new FVector3(FP.Zero, FP.FromRatio(1, 8), FP.Zero);
-		var pogo = FP.Zero;
-		var capsule = new Capsule(new FVector3(FP.Zero, -FP.Half, FP.Zero), new FVector3(FP.Zero, FP.Half, FP.Zero), FP.Half);
-		var grounded = CharacterMover.UpdatePogoGrounding(W.GetResource<BroadPhase>(),
-			new FWorldTransform(center + FVector3.Up, FQuaternion.Identity), capsule, Const.DeltaTime.To32(),
-			4.ToFP(), FP.FromRatio(7, 10), FP.Zero, new CharacterRes().MaxSlopeNormalThreshold.To32(), ref pogo);
+		// A character whose pogo just reaches the ramp surface below it.
+		var character = W.NewEntity(new Player { PlayerGuid = Guid.NewGuid(), InputChannel = 1 });
+		var mover = character.Read<Mover>();
+		var origin = center + (mover.PogoRestLength - mover.CapsuleCenter1.Y - FP.FromRatio(1, 20)) * FVector3.Up;
+		character.Ref<Transform>().Position = new F.FVector3(origin.X, origin.Y, origin.Z);
+		Step(1);
+		var grounded = character.Read<Mover>().GroundHit && character.Read<Mover>().Walkable;
 		var nav = sample.Navigation!.Mesh;
 		var hasElevatedSurface = false;
 		foreach (var triangle in nav.Triangles) {
@@ -322,9 +325,9 @@ public sealed class PhysicsToyTests {
 		Assert.That(gid.TryUnpack<PhysicsToyWorld>(out var player), Is.True);
 		var surface = ramp.Transform.Position + ramp.Transform.Rotation * new FVector3(FP.Zero, FP.FromRatio(1, 8), FP.Zero);
 		var start = surface + FP.FromRatio(3, 2) * FVector3.Up;
-		player.Ref<Transform>().SetFromWorldTransform(new FWorldTransform(start, FQuaternion.Identity));
-		player.Ref<Mover>().Velocity.Y = 10.ToFP();
-		player.Ref<Mover>().JumpCooldown = FP.FromRatio(1, 5);
+		CharacterMoverOperations.Teleport(player, start);
+		BodyOperations.SetLinearVelocity(player, new FVector3(FP.Zero, 10.ToFP(), FP.Zero));
+		CharacterMoverOperations.Launch(player);
 		Step(15);
 		Assert.That(gid.TryUnpack<PhysicsToyWorld>(out player), Is.True);
 		Assert.That(F.FConversions.ToDouble(player.Read<Transform>().ToWorldTransform().Position.Y - start.Y), Is.GreaterThan(1.5));

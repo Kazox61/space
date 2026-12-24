@@ -50,7 +50,7 @@ internal struct ContactFeaturePair {
 /// to stay stable — so this manifold carries up to <see cref="MaxPoints"/> points, matching box3d's
 /// B3_MAX_MANIFOLD_POINTS.
 /// </summary>
-public struct Manifold {
+public partial struct Manifold {
 	public const int MaxPoints = 4;
 
 	public FVector3 Normal;
@@ -61,8 +61,9 @@ public struct Manifold {
 	public ManifoldPoint Point3;
 
 	public static bool Supports(ShapeType a, ShapeType b) {
-		return a is ShapeType.Sphere or ShapeType.Capsule or ShapeType.Hull
-			&& b is ShapeType.Sphere or ShapeType.Capsule or ShapeType.Hull;
+		return IsSupported(a) && IsSupported(b);
+
+		static bool IsSupported(ShapeType type) => type is ShapeType.Sphere or ShapeType.Capsule or ShapeType.Hull or ShapeType.Convex;
 	}
 
 	public ManifoldPoint GetPoint(int index) {
@@ -107,6 +108,13 @@ public struct Manifold {
 		return min;
 	}
 
+	/// <summary>Whether the solver's last step ended with any point pushing the shapes apart.</summary>
+	public readonly bool HasNormalImpulse() =>
+		(PointCount > 0 && Point0.NormalImpulse > FP.Zero)
+		|| (PointCount > 1 && Point1.NormalImpulse > FP.Zero)
+		|| (PointCount > 2 && Point2.NormalImpulse > FP.Zero)
+		|| (PointCount > 3 && Point3.NormalImpulse > FP.Zero);
+
 	/// <summary>
 	/// Computes the manifold between two shapes given their owning bodies' world transforms.
 	/// Analytic closest-point formulas ported from box3d's convex_manifold.c
@@ -129,7 +137,7 @@ public struct Manifold {
 			(ShapeType.Hull, ShapeType.Capsule) => CollideHullCapsule(a.HullShape, b.CapsuleShape, xfBinA),
 			(ShapeType.Capsule, ShapeType.Hull) => CollideCapsuleHull(a.CapsuleShape, b.HullShape, xfBinA),
 			(ShapeType.Hull, ShapeType.Hull) => CollideHullHull(a.HullShape, b.HullShape, xfBinA),
-			_ => UnsupportedPair(a.Type, b.Type),
+			_ => Supports(a.Type, b.Type) ? CollideConvex(a, b, xfBinA) : UnsupportedPair(a.Type, b.Type),
 		};
 	}
 
@@ -706,7 +714,7 @@ public struct Manifold {
 		// Same fixed-point Gauss-map guard and full-box support separation as the full query.
 		if (!IsMinkowskiFace(Hull.Faces[edgeA.FaceA].Normal, Hull.Faces[edgeA.FaceB].Normal, unitA,
 			rotationB * Hull.Faces[edgeB.FaceA].Normal, rotationB * Hull.Faces[edgeB.FaceB].Normal, unitB)
-			|| !TryEdgeAxis(heA, centerB, rotationB, inverseB, heB, unitA, unitB, out separation))
+			|| !TryEdgeAxis(heA, centerB, rotationB, inverseB, heB, Hull.Faces[edgeA.FaceA].Normal + Hull.Faces[edgeA.FaceB].Normal, unitA, unitB, out separation))
 			return false;
 		if (separation > B3Config.SpeculativeDistance) {
 			result = BoxSatResult.SeparationHit;
@@ -839,7 +847,7 @@ public struct Manifold {
 					continue;
 				}
 
-				if (!TryEdgeAxis(heA, centerB, rotationB, invRotationB, heB, unitEA, unitEB, out var separation)) {
+				if (!TryEdgeAxis(heA, centerB, rotationB, invRotationB, heB, uA + vA, unitEA, unitEB, out var separation)) {
 					continue;
 				}
 
@@ -854,10 +862,12 @@ public struct Manifold {
 
 	/// <summary>
 	/// Separation of two boxes along the axis cross(<paramref name="unitEA"/>, <paramref name="unitEB"/>),
-	/// oriented from A (at the origin, unrotated) toward B, measured with full-box supports so it
-	/// stays correctly negative under deep overlap.
+	/// measured with full-box supports so it stays correctly negative under deep overlap. The axis points
+	/// out of A at its edge (<paramref name="outwardA"/>, the sum of the edge's face normals), as in
+	/// <see cref="BuildBoxEdgeContact"/>. Box B's center can lie on the other side when the boxes overlap;
+	/// orienting toward it measured one direction and pushed along the opposite one.
 	/// </summary>
-	private static bool TryEdgeAxis(FVector3 heA, FVector3 centerB, FQuaternion rotationB, FQuaternion invRotationB, FVector3 heB, FVector3 unitEA, FVector3 unitEB, out FP separation) {
+	private static bool TryEdgeAxis(FVector3 heA, FVector3 centerB, FQuaternion rotationB, FQuaternion invRotationB, FVector3 heB, FVector3 outwardA, FVector3 unitEA, FVector3 unitEB, out FP separation) {
 		// Unit edge directions keep squared cross products inside Q16.16 for large boxes.
 		var u = FVector3.Cross(unitEA, unitEB);
 		var lengthSqr = FVector3.LengthSqr(u);
@@ -870,7 +880,7 @@ public struct Manifold {
 		}
 
 		var n = u / FP.Sqrt(lengthSqr);
-		if (FVector3.Dot(n, centerB) < FP.Zero) {
+		if (FVector3.Dot(n, outwardA) < FP.Zero) {
 			n = -n;
 		}
 
@@ -937,7 +947,8 @@ public struct Manifold {
 	/// which convex_manifold.c's b3EdgeEdgeSeparation formula happily "confirms" with an unrelated
 	/// (frequently large) separation for those two particular edges, killing an otherwise-solid
 	/// resting contact. Normalizing the edge vectors first bounds the four products to [-1, 1]
-	/// regardless of box size, so a small fixed epsilon reliably rejects that boundary case.
+	/// regardless of box size, so a small fixed epsilon reliably rejects that boundary case. It must stay
+	/// small: edges that meet at a shallow angle, and hulls with nearly parallel faces, have small products.
 	/// </summary>
 	private static bool IsMinkowskiFace(FVector3 uA, FVector3 vA, FVector3 unitEA, FVector3 uB, FVector3 vB, FVector3 unitEB) {
 		// The query supplies the exact NormalizeSafe results once per edge, shared with TryEdgeAxis.
@@ -946,7 +957,7 @@ public struct Manifold {
 		var adc = -FVector3.Dot(uA, unitEB);
 		var bdc = -FVector3.Dot(vA, unitEB);
 
-		var epsilon = FP.FromRatio(1, 100);
+		var epsilon = FP.FromRatio(1, 1000);
 		return cba * dba < -epsilon && adc * bdc < -epsilon && cba * bdc > epsilon;
 	}
 

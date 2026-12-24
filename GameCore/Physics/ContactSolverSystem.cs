@@ -10,11 +10,11 @@ namespace Space.GameCore;
 
 public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, IWorldType {
 	/// <summary>
-	/// Box3d's sub-stepped "soft" contact solver (solver.c/contact_solver.c), ported single-threaded
-	/// without solver sets or graph coloring — awake body state is gathered into packed buffers,
-	/// solved by index, then scattered before CCD. Sleeping islands are excluded entirely.
-	/// Also out of scope for this pass: joints, gyroscopic torque correction (box3d calls it
-	/// "optional polish"). Runs after
+	/// Box3d's sub-stepped "soft" contact and joint solver (solver.c/contact_solver.c/joint.c), ported
+	/// single-threaded without solver sets or graph coloring — awake body state is gathered into packed
+	/// buffers, solved by index, then scattered before CCD. Sleeping islands are excluded entirely.
+	/// Joints (<see cref="JointSolver"/>) solve before contacts in every stage, as in box3d. Out of
+	/// scope: gyroscopic torque correction (box3d calls it "optional polish"). Runs after
 	/// <see cref="ContactSystem"/> each tick, so it always solves against that tick's freshly
 	/// recomputed manifolds. Body and constraint buffers live in the world's
 	/// <see cref="PhysicsRuntime"/> and are reused every tick.
@@ -395,6 +395,12 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 			runtime.Pending.Constraints = constraints.Count;
 
+			// Joints prepare after contacts so both share the static-body state entries; box3d prepares
+			// joints first, but preparation only reads body data, so the order changes nothing.
+			var jointContext = new JointSolver.StepContext(h, invH, world.EnableWarmStarting);
+			PrepareJoints(runtime, jointContext);
+			runtime.Pending.Joints = runtime.SolverJoints.Count;
+
 			var states = CollectionsMarshal.AsSpan(runtime.SolverStates);
 			var awakeStates = states[..bodies.Count];
 			var inputs = CollectionsMarshal.AsSpan(runtime.SolverInputs);
@@ -407,11 +413,17 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 
 			timestamp = PhysicsRuntime.Timestamp();
 			var constraintSpan = CollectionsMarshal.AsSpan(constraints);
+			var jointSpan = CollectionsMarshal.AsSpan(runtime.SolverJoints);
+			var jointEvents = CollectionsMarshal.AsSpan(runtime.SolverJointEvents);
 			for (var substep = 0; substep < subStepCount; substep++) {
 				IntegrateVelocities(awakeStates, inputs, h, world.Gravity);
+				// Joints before contacts in every stage, matching box3d's overflow/color ordering.
+				WarmStartJoints(jointSpan, states);
 				WarmStart(constraintSpan, states);
+				SolveJoints(jointSpan, jointEvents, states, jointContext, useBias: true);
 				Solve(constraintSpan, states, h, invH, world.ContactSpeed, useBias: true);
 				IntegratePositions(awakeStates, inputs, h, world.MaximumLinearSpeed, invDt);
+				SolveJoints(jointSpan, jointEvents, states, jointContext, useBias: false);
 				Solve(constraintSpan, states, h, invH, world.ContactSpeed, useBias: false);
 			}
 
@@ -422,11 +434,12 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			runtime.AddTime(PhysicsPhase.Solve, timestamp);
 
 			timestamp = PhysicsRuntime.Timestamp();
-			SolveContinuousCollisions(runtime, bodies, W.GetResource<BroadPhase>());
+			SolveContinuousCollisions(runtime, bodies, W.GetResource<BroadPhase>(), world.Gravity, dt);
 			runtime.AddTime(PhysicsPhase.Continuous, timestamp);
 
 			timestamp = PhysicsRuntime.Timestamp();
 			StoreImpulses(constraintSpan, world.HitEventThreshold);
+			StoreJoints(runtime);
 			FinalizeBodies(runtime, bodies, world.EnableSleep, dt, invDt);
 			runtime.AddTime(PhysicsPhase.Finalize, timestamp);
 			runtime.CompleteTick();
@@ -449,6 +462,9 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 
 		private static void ScatterSolverStates(PhysicsRuntime runtime, ReadOnlySpan<SolverBodyState> states) {
 			for (var i = 0; i < states.Length; i++) {
+				if (i == runtime.WorldStateIndex) {
+					continue;
+				}
 #pragma warning disable FFSECS0042 // Gather admits bodies only from All<Body> or TryPrepare's validated Body references; no structural changes occur before scatter.
 				ref var body = ref runtime.SolverStateBodies[i].Ref<Body>();
 #pragma warning restore FFSECS0042
@@ -460,20 +476,120 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 		}
 
-		private static void SolveContinuousCollisions(PhysicsRuntime runtime, List<W.Entity> bodies, BroadPhase broadPhase) {
+		/// <summary>The static world anchor's state: zero inverse mass, so joint impulses never move it.</summary>
+		private static int GetWorldSolverIndex(PhysicsRuntime runtime) {
+			if (runtime.WorldStateIndex >= 0) {
+				return runtime.WorldStateIndex;
+			}
+			var index = runtime.SolverStates.Count;
+			runtime.WorldStateIndex = index;
+			runtime.SolverStateBodies.Add(default);
+			runtime.SolverStates.Add(new SolverBodyState {
+				DeltaRotation = FQuaternion.Identity,
+				DeltaRotationMatrix = FMatrix3.Identity,
+			});
+			return index;
+		}
+
+		/// <summary>
+		/// Gathers every joint that touches a simulated body into tick-local copies and prepares them
+		/// (box3d's b3PrepareJointsTask). Mirrors the contact rule: a joint is solved when at least one
+		/// side is simulated and the other is simulated, static, or the world. Sleeping counterparts were
+		/// already woken by <see cref="PhysicsSleep.PropagateWake"/>.
+		/// </summary>
+		private static void PrepareJoints(PhysicsRuntime runtime, in JointSolver.StepContext context) {
+			foreach (var jointEntity in W.Query<All<Joint>>().Entities()) {
+				ref readonly var joint = ref jointEntity.Read<Joint>();
+				if (!TryGetJointSide(runtime, joint.BodyA, out var indexA, out var frameA, out var simulatedA)
+					|| !TryGetJointSide(runtime, joint.BodyB, out var indexB, out var frameB, out var simulatedB)
+					|| (!simulatedA && !simulatedB)) {
+					continue;
+				}
+
+				var copy = new JointSim { Joint = joint, IndexA = indexA, IndexB = indexB };
+				JointSolver.Prepare(ref copy, frameA, frameB, context);
+				runtime.SolverJoints.Add(copy);
+				runtime.SolverJointEntities.Add(jointEntity);
+				runtime.SolverJointEvents.Add(false);
+			}
+		}
+
+		/// <summary>Resolves one side of a joint to a solver state; false when that side keeps the joint inert.</summary>
+		private static bool TryGetJointSide(PhysicsRuntime runtime, EntityGID bodyGid, out int index, out JointSolver.BodyFrame frame, out bool simulated) {
+			index = -1;
+			frame = default;
+			simulated = false;
+			if (JointOperations.IsWorld(bodyGid)) {
+				index = GetWorldSolverIndex(runtime);
+				frame = JointSolver.BodyFrame.World;
+				return true;
+			}
+			if (!PhysicsSleep.TryGetBody(bodyGid, out var bodyEntity)) {
+				return false;
+			}
+			ref readonly var body = ref bodyEntity.Read<Body>()!; // TryGetBody only resolves entities with Body.
+			if (!BodyOperations.IsEnabled(body)) {
+				return false;
+			}
+			simulated = PhysicsSleep.IsSimulated(body);
+			if (!simulated && body.Type != BodyType.Static) {
+				return false;
+			}
+			index = GetSolverIndex(runtime, bodyEntity, body);
+			frame = JointSolver.BodyFrame.From(body);
+			return true;
+		}
+
+		private static void WarmStartJoints(Span<JointSim> joints, Span<SolverBodyState> states) {
+			for (var i = 0; i < joints.Length; i++) {
+				JointSolver.WarmStart(ref joints[i], states);
+			}
+		}
+
+		private static void SolveJoints(Span<JointSim> joints, Span<bool> events, Span<SolverBodyState> states, in JointSolver.StepContext context, bool useBias) {
+			for (var i = 0; i < joints.Length; i++) {
+				ref var joint = ref joints[i];
+				JointSolver.Solve(ref joint, states, context, useBias);
+
+				// box3d's b3SolveJointsTask: flag a joint once its reaction reaches a threshold.
+				if (useBias && !events[i] && (joint.Joint.ForceThreshold < FP.MaxValue || joint.Joint.TorqueThreshold < FP.MaxValue)) {
+					JointSolver.GetReaction(joint, context.InvH, out var force, out var torque);
+					if (force >= joint.Joint.ForceThreshold || torque >= joint.Joint.TorqueThreshold) {
+						events[i] = true;
+					}
+				}
+			}
+		}
+
+		/// <summary>Writes the solved joints (impulses and spring state) back and sends threshold events.</summary>
+		private static void StoreJoints(PhysicsRuntime runtime) {
+			var joints = CollectionsMarshal.AsSpan(runtime.SolverJoints);
+			for (var i = 0; i < joints.Length; i++) {
+				var jointEntity = runtime.SolverJointEntities[i];
+#pragma warning disable FFSECS0042 // PrepareJoints admits only entities from Query<All<Joint>>; nothing structural runs before this store.
+				jointEntity.Ref<Joint>() = joints[i].Joint;
+#pragma warning restore FFSECS0042
+				if (runtime.SolverJointEvents[i]) {
+					W.SendEvent(new JointEvent { Joint = jointEntity.GID });
+				}
+			}
+		}
+
+		private static void SolveContinuousCollisions(PhysicsRuntime runtime, List<W.Entity> bodies, BroadPhase broadPhase, FVector3 gravity, FP dt) {
 			bodies.Sort(static (a, b) => a.GID.Raw.CompareTo(b.GID.Raw));
-			// Every proxy, GID-sorted, gathered once on the first continuous body of the tick: proxies do
-			// not change during this stage, and targets may move this tick, so their fat AABBs cannot
-			// prune the candidate set before the swept-AABB test below.
-			var candidates = runtime.ContinuousCandidates;
-			candidates.Clear();
-			var candidatesCollected = false;
+			// Every proxy, GID-sorted, gathered once on the first bullet of the tick: proxies do not
+			// change during this stage.
+			var allCandidates = runtime.ContinuousCandidates;
+			allCandidates.Clear();
+			var allCandidatesCollected = false;
+			var staticCandidates = runtime.RentGidList();
 			for (var bodyIndex = 0; bodyIndex < bodies.Count; bodyIndex++) {
 				var bodyEntity = bodies[bodyIndex];
 				if (!bodyEntity.Has<Body>()) {
 					continue;
 				}
 				ref var body = ref bodyEntity.Ref<Body>();
+				body.HadTimeOfImpact = false; // This step's constraints have consumed it.
 				if (!bodyEntity.Has<W.Links<Shapes>>() || !TryGetContinuousPolicy(bodyEntity, body, out var explicitBullet)) {
 					continue;
 				}
@@ -486,10 +602,10 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				var bestTargetBody = default(W.Entity);
 				var bestEnablesEvents = false;
 				runtime.Pending.ContinuousBodies++;
-				if (!candidatesCollected) {
-					broadPhase.CollectProxies(candidates);
-					candidates.Sort(static (a, b) => a.Raw.CompareTo(b.Raw));
-					candidatesCollected = true;
+				if (explicitBullet && !allCandidatesCollected) {
+					broadPhase.CollectProxies(allCandidates);
+					allCandidates.Sort(static (a, b) => a.Raw.CompareTo(b.Raw));
+					allCandidatesCollected = true;
 				}
 				var bodyEndTransform = GetSweepEnd(body);
 				ref readonly var shapeLinks = ref bodyEntity.Read<W.Links<Shapes>>();
@@ -503,6 +619,16 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 					}
 
 					var sweptAabb = ComputeSweptAabb(body, bulletShape);
+					// Bullets also hit moving bodies, whose fat AABBs need not cover this step's motion, so
+					// they test every proxy. Other fast bodies only hit static shapes, which the tree finds.
+					var candidates = allCandidates;
+					if (!explicitBullet) {
+						candidates = staticCandidates;
+						candidates.Clear();
+						broadPhase.Query(sweptAabb, ulong.MaxValue, BodyType.Static, candidates);
+						// GID order keeps ties and callbacks independent of the tree's shape.
+						candidates.Sort(static (a, b) => a.Raw.CompareTo(b.Raw));
+					}
 					for (var candidateIndex = 0; candidateIndex < candidates.Count; candidateIndex++) {
 						var targetGid = candidates[candidateIndex];
 						if (targetGid == bulletShapeEntity.GID || !targetGid.TryUnpack<TWorld>(out var targetShapeEntity)
@@ -526,6 +652,10 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 						if (!FAABB.Overlaps(sweptAabb, targetSweptAabb)) {
 							continue;
 						}
+						// Joints with CollideConnected off suppress CCD like they suppress contacts.
+						if (!JointOperations.ShouldBodiesCollide(targetBodyEntity.GID, bodyEntity.GID)) {
+							continue;
+						}
 
 						var output = Distance.TimeOfImpact(new TimeOfImpactInput {
 							ProxyA = targetShape.MakeProxy(),
@@ -541,6 +671,9 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 						var usableHit = output.State == TimeOfImpactState.Hit
 							|| (output.State == TimeOfImpactState.Failed && output.Fraction > FP.Zero);
 						if (!usableHit || output.Fraction <= FP.Zero || output.Fraction >= bestFraction) {
+							continue;
+						}
+						if (!PhysicsCallbacks.AllowContact(targetShape, bulletShape, targetGid, bulletShapeEntity.GID, output.Point, output.Normal)) {
 							continue;
 						}
 
@@ -561,14 +694,14 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 					if (!bestTargetBody.Has<Body>()) {
 						continue;
 					}
-					ref readonly var targetBody = ref bestTargetBody.Read<Body>();
-					var bodyCenter = body.Center + body.DeltaPosition;
-					var targetCenter = targetBody.Center + bestFraction * targetBody.DeltaPosition;
-					var bodyPointVelocity = body.LinearVelocity + FVector3.Cross(body.AngularVelocity, bestPoint - bodyCenter);
-					var targetPointVelocity = targetBody.LinearVelocity + FVector3.Cross(targetBody.AngularVelocity, bestPoint - targetCenter);
-					var relativeNormalVelocity = FVector3.Dot(bodyPointVelocity - targetPointVelocity, bestNormal);
-					if (relativeNormalVelocity < FP.Zero) {
-						body.LinearVelocity -= relativeNormalVelocity * bestNormal;
+					if (body.Type == BodyType.Dynamic) {
+						// Keep the approach velocity: the next step's contact solves the impact, with its
+						// restitution, events and the impulse on the target. Take back the gravity of the
+						// part of the step that was cut off.
+						body.HadTimeOfImpact = true;
+						body.LinearVelocity -= (FP.One - bestFraction) * dt * body.GravityScale * gravity;
+					} else {
+						RemoveApproachVelocity(ref body, bestTargetBody.Read<Body>(), bestFraction, bestPoint, bestNormal);
 					}
 					if (explicitBullet && bestEnablesEvents) {
 						W.SendEvent(new ContinuousHitEvent {
@@ -580,6 +713,19 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 						});
 					}
 				}
+			}
+			runtime.Return(staticCandidates);
+		}
+
+		/// <summary>Stops a kinematic bullet at its target; contacts cannot, because it has infinite mass.</summary>
+		private static void RemoveApproachVelocity(ref Body body, in Body targetBody, FP fraction, FPos point, FVector3 normal) {
+			var bodyCenter = body.Center + body.DeltaPosition;
+			var targetCenter = targetBody.Center + fraction * targetBody.DeltaPosition;
+			var bodyPointVelocity = body.LinearVelocity + FVector3.Cross(body.AngularVelocity, point - bodyCenter);
+			var targetPointVelocity = targetBody.LinearVelocity + FVector3.Cross(targetBody.AngularVelocity, point - targetCenter);
+			var relativeNormalVelocity = FVector3.Dot(bodyPointVelocity - targetPointVelocity, normal);
+			if (relativeNormalVelocity < FP.Zero) {
+				body.LinearVelocity -= relativeNormalVelocity * normal;
 			}
 		}
 
@@ -643,15 +789,16 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			constraint = default;
 
 			// contactEntity always comes from Query<All<Contact, Link<ShapeA>, Link<ShapeB>>> in Update().
+			// Rejections run cheapest first: contact flags, then the manifold, then the two bodies,
+			// and only then the shapes. Every check must pass, so the order changes no result; it
+			// keeps sleeping and event-only contacts from paying for shape lookups every tick.
 			ref readonly var contact = ref contactEntity.Read<Contact>()!;
-			ref readonly var shapeALink = ref contactEntity.Read<W.Link<ShapeA>>()!;
-			ref readonly var shapeBLink = ref contactEntity.Read<W.Link<ShapeB>>()!;
 
-			if (!shapeALink.Value.TryUnpack<TWorld>(out var shapeAEntity) || !shapeBLink.Value.TryUnpack<TWorld>(out var shapeBEntity)) {
-				return false;
-			}
-
-			if (!TryGetBody(shapeAEntity, out var bodyAEntity) || !TryGetBody(shapeBEntity, out var bodyBEntity) || bodyAEntity == bodyBEntity) {
+			// A sensor never participates in collision response (Shape.IsSensor's own doc comment) --
+			// it still gets a manifold and touch events out of ContactSystem (which doesn't check this
+			// flag, on purpose: sensors need overlap detection too), but the solver must not turn that
+			// manifold into an impulse. Matches box3d's sensors never entering the solid-contact graph.
+			if (contact.IsSensorContact || contact.IsEventOnly) {
 				return false;
 			}
 
@@ -665,14 +812,8 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				return false;
 			}
 
-			ref readonly var shapeDataA = ref shapeAEntity.Read<Shape>()!; // Link<ShapeA>/<ShapeB> always resolve to shape entities.
-			ref readonly var shapeDataB = ref shapeBEntity.Read<Shape>()!;
-
-			// A sensor never participates in collision response (Shape.IsSensor's own doc comment) --
-			// it still gets a manifold and touch events out of ContactSystem (which doesn't check this
-			// flag, on purpose: sensors need overlap detection too), but the solver must not turn that
-			// manifold into an impulse. Matches box3d's sensors never entering the solid-contact graph.
-			if (contact.IsSensorContact || contact.IsEventOnly || shapeDataA.IsSensor || shapeDataB.IsSensor) {
+			if (!PhysicsSleep.TryGetBody(contact.BodyA, out var bodyAEntity) || !PhysicsSleep.TryGetBody(contact.BodyB, out var bodyBEntity)
+				|| bodyAEntity == bodyBEntity) {
 				return false;
 			}
 
@@ -688,6 +829,16 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			if ((!simulatedA && !simulatedB)
 				|| (!simulatedA && bodyA.Type != BodyType.Static)
 				|| (!simulatedB && bodyB.Type != BodyType.Static)) {
+				return false;
+			}
+
+			// The stored pair GIDs equal the Link<ShapeA>/<ShapeB> targets (BroadPhase.Validate checks this).
+			if (!contact.ShapeA.TryUnpack<TWorld>(out var shapeAEntity) || !contact.ShapeB.TryUnpack<TWorld>(out var shapeBEntity)) {
+				return false;
+			}
+			ref readonly var shapeDataA = ref shapeAEntity.Read<Shape>()!; // Link<ShapeA>/<ShapeB> always resolve to shape entities.
+			ref readonly var shapeDataB = ref shapeBEntity.Read<Shape>()!;
+			if (shapeDataA.IsSensor || shapeDataB.IsSensor) {
 				return false;
 			}
 
@@ -712,6 +863,13 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			constraint.EnableHitEvents = shapeDataA.EnableHitEvents || shapeDataB.EnableHitEvents;
 			constraint.PointCount = manifold.PointCount;
 
+			// Continuous collision left this body at the surface with its full approach speed. A soft
+			// contact would let it sink in, so its points start slightly in the speculative band, which
+			// makes them rigid (box3d's B3_TOI_RIGID_SEPARATION). Deeper points still need the push out.
+			var hadTimeOfImpact = bodyA.HadTimeOfImpact || bodyB.HadTimeOfImpact;
+			var rigidSeparation = FP.FromRatio(1, 100) * B3Config.LinearSlop;
+			var rigidSeparationLimit = -B3Config.MeshRestOffset - B3Config.LinearSlop;
+
 			// Friction is solved once per manifold, through the average anchor of every point (matches
 			// box3d), rather than per point.
 			var frictionAnchorRA = FVector3.Zero;
@@ -726,7 +884,11 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				frictionAnchorRA += rA;
 				frictionAnchorRB += rB;
 
-				var baseSeparation = manifoldPoint.Separation - FVector3.Dot(rB - rA, worldNormal);
+				var separation = manifoldPoint.Separation;
+				if (hadTimeOfImpact && separation > rigidSeparationLimit) {
+					separation = FP.Max(separation, rigidSeparation);
+				}
+				var baseSeparation = separation - FVector3.Dot(rB - rA, worldNormal);
 
 				var rnA = FVector3.Cross(rA, worldNormal);
 				var rnB = FVector3.Cross(rB, worldNormal);
@@ -775,18 +937,10 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			var kyy = invMassA + invMassB + FVector3.Dot(rtA2, invIA * rtA2) + FVector3.Dot(rtB2, invIB * rtB2);
 			var kxy = FVector3.Dot(rtA1, invIA * rtA2) + FVector3.Dot(rtB1, invIB * rtB2);
 
-			var tangentDet = kxx * kyy - kxy * kxy;
-			FP tangentMassXX = FP.Zero, tangentMassYY = FP.Zero, tangentMassXY = FP.Zero;
-			if (tangentDet != FP.Zero) {
-				var invDet = FP.One / tangentDet;
-				tangentMassXX = kyy * invDet;
-				tangentMassYY = kxx * invDet;
-				tangentMassXY = -kxy * invDet;
-			}
-
-			constraint.TangentMassXX = tangentMassXX;
-			constraint.TangentMassYY = tangentMassYY;
-			constraint.TangentMassXY = tangentMassXY;
+			// The determinant is a product of two effective masses: in Q16.16 it wraps for light bodies,
+			// which makes friction add energy, and loses its precision for heavy ones.
+			JointMath.InvertSymmetric2(kxx, kxy, kyy,
+				out constraint.TangentMassXX, out constraint.TangentMassXY, out constraint.TangentMassYY);
 
 			constraint.Friction = FP.Sqrt(shapeDataA.Material.Friction * shapeDataB.Material.Friction);
 			constraint.Restitution = FP.Max(shapeDataA.Material.Restitution, shapeDataB.Material.Restitution);
@@ -812,16 +966,6 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			constraint.Softness = bodyA.Type == BodyType.Static || bodyB.Type == BodyType.Static ? staticSoftness : contactSoftness;
 
 			return true;
-		}
-
-		private static bool TryGetBody(W.Entity shapeEntity, out W.Entity bodyEntity) {
-			bodyEntity = default;
-			if (!shapeEntity.Has<W.Link<BodyOwner>>()) {
-				return false;
-			}
-
-			ref readonly var owner = ref shapeEntity.Read<W.Link<BodyOwner>>();
-			return owner.Value.TryUnpack<TWorld>(out bodyEntity);
 		}
 
 		private static void IntegrateVelocities(Span<SolverBodyState> bodies, ReadOnlySpan<SolverBodyInput> inputs, FP h, FVector3 gravity) {
@@ -869,12 +1013,9 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				if (input.MotionLocks.AngularZ)
 					w.Z = FP.Zero;
 
-				if (FVector3.LengthSqr(v) > maxLinearSpeedSquared) {
-					v *= maxLinearSpeed / FVector3.Length(v);
-				}
-
-				if (!input.AllowFastRotation && FVector3.LengthSqr(w) > maxAngularSpeedSquared) {
-					w *= maxAngularSpeed / FVector3.Length(w);
+				ClampSpeed(ref v, maxLinearSpeed, maxLinearSpeedSquared);
+				if (!input.AllowFastRotation) {
+					ClampSpeed(ref w, maxAngularSpeed, maxAngularSpeedSquared);
 				}
 
 				body.LinearVelocity = v;
@@ -882,6 +1023,20 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				body.DeltaPosition += h * v;
 				body.DeltaRotation = FQuaternion.IntegrateRotation(body.DeltaRotation, h * w);
 				body.DeltaRotationMatrix = MakeDeltaRotationMatrix(body.DeltaRotation);
+			}
+		}
+
+		/// <summary>
+		/// Limits a velocity to <paramref name="maximum"/>. Any component above the maximum goes through the
+		/// Fixed64 clamp, because the squared length wraps in Q16.16 from a speed of about 181.
+		/// </summary>
+		private static void ClampSpeed(ref FVector3 velocity, FP maximum, FP maximumSquared) {
+			if (velocity.X > maximum || velocity.X < -maximum
+				|| velocity.Y > maximum || velocity.Y < -maximum
+				|| velocity.Z > maximum || velocity.Z < -maximum) {
+				velocity = PhysicsValidation.ClampMagnitude(velocity.To64(), maximum);
+			} else if (FVector3.LengthSqr(velocity) > maximumSquared) {
+				velocity *= maximum / FVector3.Length(velocity);
 			}
 		}
 
@@ -1106,10 +1261,19 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		private static void StoreImpulses(Span<ContactConstraint> constraints, FP hitEventThreshold) {
 			foreach (ref readonly var c in constraints) {
 				ref var contact = ref c.ContactEntity.Ref<Contact>()!; // TryPrepare only stores entities with Contact.
+				var pushed = false;
 				for (var k = 0; k < c.PointCount; k++) {
+					var solvedPoint = c.GetPoint(k);
+					pushed |= solvedPoint.TotalNormalImpulse > FP.Zero;
 					var manifoldPoint = contact.Manifold.GetPoint(k);
-					manifoldPoint.NormalImpulse = c.GetPoint(k).NormalImpulse;
+					manifoldPoint.NormalImpulse = solvedPoint.NormalImpulse;
 					contact.Manifold.SetPoint(k, manifoldPoint);
+				}
+				// The bodies met inside the step. A fast rebound separates them again before the next
+				// narrow phase could see an overlap, so the touch is reported here.
+				if (pushed && !contact.Touching) {
+					contact.Touching = true;
+					ContactSystem.SendBeginEvent(contact, c.ShapeA, c.ShapeB);
 				}
 
 				contact.FrictionImpulse = c.FrictionImpulseX * c.Tangent1 + c.FrictionImpulseY * c.Tangent2;

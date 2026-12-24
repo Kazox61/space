@@ -397,7 +397,7 @@ only when its trigger is hit.
 | Blender art assets replacing primitive placeholders | Layout is stable and final art starts |
 | Static colliders outside the snapshot | Snapshot or full-sync size grows noticeably with map size |
 | Static triangle-mesh shape | Geometry cannot be represented with boxes, spheres and capsules |
-| Convex hulls, height fields | Content requires them |
+| Convex hulls in levels (the engine supports them: `ConvexHull`), height fields | Content requires them |
 
 Steps:
 

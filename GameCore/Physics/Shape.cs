@@ -24,6 +24,19 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 	/// <summary>Valid when <see cref="Type"/> is <see cref="ShapeType.Hull"/>.</summary>
 	public Hull HullShape;
 
+	/// <summary>
+	/// <see cref="ConvexHull.Id"/> of the geometry when <see cref="Type"/> is <see cref="ShapeType.Convex"/>.
+	/// Kept in the unused <see cref="HullShape"/>: a field of its own would grow every shape in every
+	/// rollback snapshot.
+	/// </summary>
+	public ulong ConvexId {
+		readonly get => ((ulong)(uint)HullShape.HalfExtents.X.RawValue << 32) | (uint)HullShape.HalfExtents.Y.RawValue;
+		internal set => HullShape = new Hull { HalfExtents = new FVector3(FP.FromRaw((int)(value >> 32)), FP.FromRaw((int)value), FP.Zero) };
+	}
+
+	/// <summary>Valid when <see cref="Type"/> is <see cref="ShapeType.Convex"/>.</summary>
+	public readonly ConvexHull Convex => ConvexHull.Get(ConvexId);
+
 	/// <summary>Dimensionless simulation density. Defaults to one, the validated fixed-point value.</summary>
 	public FP Density;
 
@@ -85,6 +98,7 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 			ShapeType.Sphere => Sphere.ComputeMass(SphereShape, Density),
 			ShapeType.Capsule => Capsule.ComputeMass(CapsuleShape, Density),
 			ShapeType.Hull => Hull.ComputeMass(HullShape, Density),
+			ShapeType.Convex => Convex.ComputeMass(Density),
 			_ => default,
 		};
 	}
@@ -101,6 +115,7 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 			ShapeType.Sphere => SphereShape.Radius,
 			ShapeType.Capsule => CapsuleShape.Radius,
 			ShapeType.Hull => FP.Quarter * FP.Min(HullShape.HalfExtents.X, FP.Min(HullShape.HalfExtents.Y, HullShape.HalfExtents.Z)),
+			ShapeType.Convex => FP.Quarter * Convex.InnerRadius,
 			_ => FP.Zero,
 		};
 	}
@@ -111,6 +126,7 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 			ShapeType.Sphere => SphereShape.Center,
 			ShapeType.Capsule => FP.Half * (CapsuleShape.Center1 + CapsuleShape.Center2),
 			ShapeType.Hull => HullShape.Center,
+			ShapeType.Convex => Convex.Centroid,
 			_ => FVector3.Zero,
 		};
 	}
@@ -135,6 +151,10 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 				margin = FVector3.Length(HullShape.HalfExtents);
 				break;
 
+			case ShapeType.Convex:
+				margin = Convex.OuterRadius;
+				break;
+
 			default:
 				return B3Config.MaxAabbMargin;
 		}
@@ -148,6 +168,7 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 			ShapeType.Sphere => Sphere.RayCast(SphereShape, input),
 			ShapeType.Capsule => Capsule.RayCast(CapsuleShape, input),
 			ShapeType.Hull => Hull.RayCast(HullShape, input),
+			ShapeType.Convex => Convex.RayCast(input),
 			_ => default,
 		};
 	}
@@ -158,6 +179,7 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 			ShapeType.Sphere => Sphere.ComputeAABB(SphereShape, transform),
 			ShapeType.Capsule => Capsule.ComputeAABB(CapsuleShape, transform),
 			ShapeType.Hull => Hull.ComputeAABB(HullShape, transform),
+			ShapeType.Convex => Convex.ComputeAABB(transform),
 			_ => new FAABB(transform.Position, transform.Position),
 		};
 	}
@@ -187,6 +209,8 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 				HullShape.WriteCorners(proxy.Points);
 				return proxy;
 			}
+			case ShapeType.Convex:
+				return ShapeProxy.MakeHull(Convex);
 			default:
 				return default;
 		}
@@ -198,6 +222,7 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 			ShapeType.Sphere => SphereShape.Radius,
 			ShapeType.Capsule => CapsuleShape.Radius,
 			ShapeType.Hull => FP.Min(HullShape.HalfExtents.X, FP.Min(HullShape.HalfExtents.Y, HullShape.HalfExtents.Z)),
+			ShapeType.Convex => Convex.InnerRadius,
 			_ => FP.Zero,
 		};
 	}
@@ -206,8 +231,8 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 	public FP ComputeSweepRadius(FVector3 localCenter) {
 		var proxy = MakeProxy();
 		var radius = FP.Zero;
-		for (var i = 0; i < proxy.Count; i++) {
-			radius = FP.Max(radius, FVector3.Length(proxy.Points[i] - localCenter));
+		foreach (ref readonly var point in proxy.PointSpan) {
+			radius = FP.Max(radius, FVector3.Length(point - localCenter));
 		}
 		return radius + proxy.Radius;
 	}
@@ -255,6 +280,14 @@ public struct Shape : IComponent, IComponentConfig<Shape> {
 		var shape = DefaultTemplate;
 		shape.Type = ShapeType.Hull;
 		shape.HullShape = Hull.MakeBox(halfExtents, center);
+		return shape;
+	}
+
+	/// <summary>Builds a convex shape with default material/filter/density, ready for <c>ShapeFactory.CreateShape</c>.</summary>
+	public static Shape MakeConvex(ConvexHull hull) {
+		var shape = DefaultTemplate;
+		shape.Type = ShapeType.Convex;
+		shape.ConvexId = hull.Id;
 		return shape;
 	}
 

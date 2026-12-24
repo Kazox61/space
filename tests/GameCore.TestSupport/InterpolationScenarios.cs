@@ -150,9 +150,10 @@ public static partial class Program {
 		if (corrections.Count == 1) {
 			var error = corrections[0].Error;
 			Console.WriteLine($"correction error: {Fixed64.FConversions.ToFloat(error.X)}, {Fixed64.FConversions.ToFloat(error.Y)}, {Fixed64.FConversions.ToFloat(error.Z)}");
-			// About ten ticks of walking at MoveSpeed, pointing back to where the player was drawn.
+			// About ten ticks of walking (the mover joint ramps up to MoveSpeed over the first few),
+			// pointing back to where the player was drawn.
 			Check("the error points from the corrected position back to the old one", error.X < Fixed64.FP.Zero);
-			Check("the error is about ten ticks of walking", Fixed64.FConversions.ToFloat(error.X) is < -1f and > -1.5f);
+			Check("the error is about ten ticks of walking", Fixed64.FConversions.ToFloat(error.X) is < -0.6f and > -1.5f);
 			Check("a walk is not a teleport", !corrections[0].Teleported);
 		}
 

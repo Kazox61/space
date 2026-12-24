@@ -42,7 +42,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		/// <see cref="FWorldTransform.InvTransformPoint"/>) by <paramref name="translation"/>, invoking
 		/// <paramref name="callback"/> once per shape whose precise geometry the ray actually hits.
 		/// Sensor shapes are skipped (no continuous collision for sensors, matching <see cref="Shape.IsSensor"/>'s
-		/// doc comment and <see cref="CharacterMover"/>'s existing convention); <paramref name="filter"/>
+		/// doc comment); <paramref name="filter"/>
 		/// is checked the same way two shapes filter each other (<see cref="Filter.ShouldCollide"/>).
 		/// </summary>
 		public static void CastRay(BroadPhase broadPhase, FPos origin, FVector3 translation, Filter filter, WorldRayCastCallback callback) {
@@ -226,11 +226,12 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		}
 
 		private static FAABB ComputeProxyAabb(FWorldTransform transform, in ShapeProxy proxy) {
-			var first = transform.Rotation * proxy.Points[0];
+			var points = proxy.PointSpan;
+			var first = transform.Rotation * points[0];
 			var lower = first;
 			var upper = first;
-			for (var i = 1; i < proxy.Count; i++) {
-				var point = transform.Rotation * proxy.Points[i];
+			for (var i = 1; i < points.Length; i++) {
+				var point = transform.Rotation * points[i];
 				lower = FVector3.MinComponents(lower, point);
 				upper = FVector3.MaxComponents(upper, point);
 			}

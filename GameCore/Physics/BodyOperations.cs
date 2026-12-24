@@ -239,7 +239,11 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		public static void ApplyLinearImpulse(W.Entity entity, FVector3 impulse, FPos worldPoint) {
 			ref var body = ref RequireDynamicBody(entity);
 			PhysicsValidation.ValidatePosition(worldPoint, nameof(worldPoint));
-			var offset = new Vector64(worldPoint.X - body.Center.X, worldPoint.Y - body.Center.Y, worldPoint.Z - body.Center.Z);
+			ApplyImpulse(ref body, impulse, new Vector64(worldPoint.X - body.Center.X, worldPoint.Y - body.Center.Y, worldPoint.Z - body.Center.Z));
+		}
+
+		/// <summary>Applies an impulse at a world-space <paramref name="offset"/> from the center of mass, honoring motion locks and speed limits.</summary>
+		internal static void ApplyImpulse(ref Body body, FVector3 impulse, Vector64 offset) {
 			var angular = AngularAfterImpulse(body, Vector64.Cross(offset, impulse.To64()));
 			body.LinearVelocity = ClampLinear(LinearAfterImpulse(body, impulse));
 			body.AngularVelocity = ClampAngular(body, angular);
@@ -289,7 +293,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			return ref body;
 		}
 
-		private static void ForEachOwnedShape(W.Entity bodyEntity, Action<W.Entity> action) {
+		internal static void ForEachOwnedShape(W.Entity bodyEntity, Action<W.Entity> action) {
 			if (!bodyEntity.Has<W.Links<Shapes>>()) {
 				return;
 			}

@@ -28,7 +28,7 @@ public enum ShapeType {
 	/// <summary>A height field useful for terrain.</summary>
 	Height,
 
-	/// <summary>A convex hull.</summary>
+	/// <summary>A box, stored as a <see cref="GameCore.Hull"/>.</summary>
 	Hull,
 
 	/// <summary>A triangle soup.</summary>
@@ -36,20 +36,8 @@ public enum ShapeType {
 
 	/// <summary>A sphere with an offset.</summary>
 	Sphere,
+
+	/// <summary>Any other convex polytope, stored as a <see cref="ConvexHull"/>.</summary>
+	Convex,
 }
 
-/// <summary>
-/// Joint type enumeration. Useful because all joint types use <see cref="JointId"/> and sometimes
-/// you want to get the type of a joint.
-/// </summary>
-public enum JointType {
-	Parallel,
-	Distance,
-	Filter,
-	Motor,
-	Prismatic,
-	Revolute,
-	Spherical,
-	Weld,
-	Wheel,
-}

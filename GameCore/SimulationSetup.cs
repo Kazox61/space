@@ -11,8 +11,11 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			Const.InvDeltaTime = S.TickRate.ToFP();
 
 			Systems.SetResource(new CharacterRes());
+			CharacterSpawnHook<TWorld>.CreatePhysics = static entity =>
+				CharacterMoverOperations.CreateCharacterBody(entity, Systems.GetResource<CharacterRes>());
 			Systems.SetResource(new PlanetRes());
 			Systems.SetResource(new DummyRes());
+			Systems.SetResource(new ExplosiveRes());
 			Systems.SetResource(new NavCharacterRes());
 			// World-scoped (not Systems.SetResource): GameWorldRollback/GameWorldFullSyncHandler both
 			// snapshot via W.Serializer, which only walks World<TWorld>'s own resource registry --
@@ -25,6 +28,8 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			Systems.Add(new SpawnNavCharacterSystem(), order: 0);
 			Systems.Add(new DamageSystem(), order: 0);
 			Systems.Add(new DummyRespawnSystem(), order: 0);
+			// Before DeathSystem: it reads DeadEvent last, and the barrel must still exist to explode.
+			Systems.Add(new ExplosionSystem(), order: 1);
 			Systems.Add(new DeathSystem(), order: 1);
 			// Controllers write CharacterMoveIntent; CharacterMoverSystem executes it.
 			Systems.Add(new PlayerIntentSystem(), order: 2);
@@ -36,8 +41,6 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			Systems.Add(new NavZoneApplySystem(), order: 4);
 			Systems.Add(new NavAgentSystem(), order: 5);
 			Systems.Add(new CharacterMoverSystem(), order: 6);
-			// Proxies follow the characters' final positions, before shape proxies and contacts update.
-			Systems.Add(new SensorProxySystem(), order: 7);
 			Systems.Add(new ShootSystem(), order: 7);
 			Systems.Add(new ProjectileRangeSystem(), order: 8);
 			Systems.Add(new ShapeProxySystem(), order: 9);

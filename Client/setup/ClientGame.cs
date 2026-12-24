@@ -119,6 +119,18 @@ public partial class ClientGame : Node3D {
 			GetTree().ReloadCurrentScene();
 	}
 
+	/// <summary>
+	/// Aim joystick release. Godot 4.8's VirtualJoystick ignores touch emulated from the mouse and
+	/// its own mouse path never emits <c>flicked</c>, so a desktop flick only arrives as
+	/// <c>released</c>. A release with a non-zero vector is exactly a flick: a tap, or a drag
+	/// moved back into the deadzone, releases with a zero vector.
+	/// </summary>
+	public void OnAimReleased(Vector2 inputVector) {
+		if (inputVector.LengthSquared() > 0f) {
+			OnAttack(inputVector);
+		}
+	}
+
 	public void OnAttack(Vector2 attackInput) {
 		attackInput = attackInput.Normalized();
 		_attackInput = new FVector2(attackInput.X.ToFP(), attackInput.Y.ToFP());

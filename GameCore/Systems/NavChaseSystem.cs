@@ -34,7 +34,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 					found = true;
 					bestDistanceSqr = distanceSqr;
 					bestChannel = channel;
-					bestFeet = playerTransform.Position + FVector3.Up * (mover.CapsuleCenter1.Y - mover.CapsuleRadius).To64();
+					bestFeet = playerTransform.Position + FVector3.Up * mover.FootOffset.To64();
 				}
 
 				ref var agent = ref chaser.Ref<NavAgent>();

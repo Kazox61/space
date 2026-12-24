@@ -220,13 +220,9 @@ public static class ClientPerformanceCapture {
 		public void Update(int tick) {
 			if (Replay && tick == RouteStartTick) {
 				foreach (var player in Core<TWorld>.W.Query<All<PlayerInfo, Space.GameCore.Transform, Mover>>().Entities()) {
-					ref var pose = ref player.Ref<Space.GameCore.Transform>();
-					pose.Position = new Fixed64.FVector3(Fixed64.FP.FromRatio(9, 1), Fixed64.FP.FromRatio(3, 2), Fixed64.FP.FromRatio(-33, 1));
-					pose.TeleportTick = tick;
-					ref var mover = ref player.Ref<Mover>();
-					mover.Velocity = mover.SupportVelocity = mover.InheritedVelocity = Fixed32.FVector3.Zero;
-					mover.PogoVelocity = mover.JumpCooldown = Fixed32.FP.Zero;
-					mover.Grounded = false;
+					var routeStart = new Fixed.FPos(Fixed64.FP.FromRatio(9, 1), Fixed64.FP.FromRatio(3, 2), Fixed64.FP.FromRatio(-33, 1));
+					Core<TWorld>.CharacterMoverOperations.Teleport(player, routeStart);
+					player.Ref<Space.GameCore.Transform>().TeleportTick = tick;
 					if (server)
 						s_serverRouteStarts++;
 					else

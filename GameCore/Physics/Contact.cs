@@ -11,8 +11,9 @@ namespace Space.GameCore;
 /// <c>Core&lt;TWorld&gt;</c>) — see <see cref="Shape"/>'s remarks.
 /// </summary>
 public struct Contact : IComponent, IComponentConfig<Contact> {
-	// Raw unmanaged layout changed with the SAT cache. Old peers/snapshots must not read it as v0.
-	public ComponentTypeConfig<Contact> Config() => new(version: 1);
+	// Raw unmanaged layout changed with the SAT cache (v1) and the cached body GIDs (v2). Old
+	// peers/snapshots must not read it as an earlier version.
+	public ComponentTypeConfig<Contact> Config() => new(version: 2);
 	/// <summary>
 	/// Stable pair identity retained independently of the ECS links so teardown can always release
 	/// the broad-phase pair, even when a relation target no longer resolves.
@@ -20,10 +21,22 @@ public struct Contact : IComponent, IComponentConfig<Contact> {
 	public EntityGID ShapeA;
 	public EntityGID ShapeB;
 
+	/// <summary>
+	/// Owning bodies of <see cref="ShapeA"/> and <see cref="ShapeB"/>, cached at creation. A shape's
+	/// owner is fixed for its lifetime (set once by <c>ShapeFactory.CreateShape</c>) and contacts are
+	/// destroyed before their shapes, so these stay valid for the contact's lifetime. They let the
+	/// per-tick passes reach both bodies directly instead of through shape → BodyOwner link → body.
+	/// </summary>
+	public EntityGID BodyA;
+	public EntityGID BodyB;
+
 	public Manifold Manifold;
 	/// <summary>Authoritative SAT feature history, independent of solver impulse persistence.</summary>
 	public BoxSatCache SatCache;
-	/// <summary>True only while the shapes physically overlap; speculative points do not set this.</summary>
+	/// <summary>
+	/// True while the shapes physically overlap or the solver pushes them apart. A speculative point
+	/// that carries no impulse does not set this.
+	/// </summary>
 	public bool Touching;
 	public bool EnableContactEvents;
 	public bool EnableSensorEvents;

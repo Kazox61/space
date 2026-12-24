@@ -44,7 +44,13 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		private readonly DynamicTree[] _trees = { new(), new(), new() };
 		// Not readonly: Read() below repopulates these via StaticPack's `ref` overloads.
 		private List<int> _movedProxies = new();
+		// Membership mirror of _movedProxies so buffering a move is O(1) instead of a list scan. The
+		// list alone keeps the deterministic order and is what snapshots store; Read rebuilds this.
+		private readonly HashSet<int> _movedProxySet = new();
 		private HashSet<(ulong, ulong)> _pairSet = new();
+		// Reusable snapshot and teardown scratch, so saving a frame or destroying a shape allocates nothing.
+		private (ulong, ulong)[] _pairScratch = Array.Empty<(ulong, ulong)>();
+		private readonly List<(ulong, ulong)> _forgetScratch = new();
 
 		public int CreateProxy(BodyType type, FAABB aabb, ulong categoryBits, EntityGID shapeGid, bool forcePairCreation) {
 			var nodeIndex = _trees[(int)type].CreateProxy(aabb, categoryBits, shapeGid.Raw);
@@ -60,6 +66,9 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		public void DestroyProxy(int proxyKey) {
 			UnpackProxyKey(proxyKey, out var nodeIndex, out var type);
 			_trees[(int)type].DestroyProxy(nodeIndex);
+			if (!_movedProxySet.Remove(proxyKey)) {
+				return;
+			}
 			for (var i = _movedProxies.Count - 1; i >= 0; i--) {
 				if (_movedProxies[i] == proxyKey) {
 					_movedProxies.RemoveAt(i);
@@ -74,7 +83,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		}
 
 		private void BufferMove(int proxyKey) {
-			if (!_movedProxies.Contains(proxyKey)) {
+			if (_movedProxySet.Add(proxyKey)) {
 				_movedProxies.Add(proxyKey);
 			}
 		}
@@ -107,6 +116,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 
 			_movedProxies.Clear();
+			_movedProxySet.Clear();
 		}
 
 		// Pair-query state: the tree callback is a cached static delegate that reads the current mover
@@ -137,7 +147,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		/// Appends the GID of every shape whose proxy overlaps <paramref name="aabb"/>, across all
 		/// body-type trees, into <paramref name="results"/> (caller clears it first if a fresh set is
 		/// wanted). Unlike <see cref="UpdatePairs"/> this is a plain spatial query with no
-		/// pair-dedup/move-tracking bookkeeping -- for one-off queries like <c>CharacterMover</c>'s
+		/// pair-dedup/move-tracking bookkeeping -- for one-off queries such as shape
 		/// cast/collide, not per-tick pair maintenance. Takes a caller-owned, reusable
 		/// <see cref="List{EntityGID}"/> rather than a delegate specifically so hot callers (a mover
 		/// queries the broad phase up to 10x/tick) can pass the same list back tick after tick: the
@@ -157,6 +167,17 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 					return true;
 				}, results);
 			}
+		}
+
+		/// <summary>
+		/// Variant of <see cref="Query(FAABB,ulong,List{EntityGID})"/> that searches only the proxies of
+		/// one body type, e.g. dynamic bodies for an explosion (box3d queries a single tree there too).
+		/// </summary>
+		public void Query(FAABB aabb, ulong maskBits, BodyType bodyType, List<EntityGID> results) {
+			_trees[(int)bodyType].Query(aabb, maskBits, static (_, userData, context) => {
+				((List<EntityGID>)context).Add(new EntityGID(userData));
+				return true;
+			}, results);
 		}
 
 		/// <summary>Appends every live proxy. Used by relative-motion CCD before target swept trees exist.</summary>
@@ -223,7 +244,16 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 
 		/// <summary>Removes every cached pair involving a shape, including rejected or historically stale pairs.</summary>
 		public void ForgetPairsForShape(EntityGID shape) {
-			_pairSet.RemoveWhere(pair => pair.Item1 == shape.Raw || pair.Item2 == shape.Raw);
+			var raw = shape.Raw;
+			foreach (var pair in _pairSet) {
+				if (pair.Item1 == raw || pair.Item2 == raw) {
+					_forgetScratch.Add(pair);
+				}
+			}
+			foreach (var pair in _forgetScratch) {
+				_pairSet.Remove(pair);
+			}
+			_forgetScratch.Clear();
 		}
 
 		/// <summary>Throws when a proxy, cached pair, or contact no longer resolves to consistent live ECS state.</summary>
@@ -413,11 +443,15 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			// unsorted round-trip can make the same logical pair set serialize to different bytes in a
 			// live world vs a restored one, breaking state-hash comparison across rollback replay.
 			// Sorting decouples the serialized bytes from that history.
-			var pairs = new (ulong, ulong)[_pairSet.Count];
-			_pairSet.CopyTo(pairs);
-			Array.Sort(pairs);
-			writer.WriteArrayUnmanaged(pairs);
-			writer.WriteArrayUnmanaged(_movedProxies.ToArray());
+			if (_pairScratch.Length < _pairSet.Count) {
+				_pairScratch = new (ulong, ulong)[Math.Max(_pairSet.Count, 2 * _pairScratch.Length)];
+			}
+			_pairSet.CopyTo(_pairScratch);
+			var pairs = _pairScratch.AsSpan(0, _pairSet.Count);
+			pairs.Sort();
+			// Byte-identical to WriteArrayUnmanaged of an exact-length array.
+			writer.WriteSpanUnmanaged<(ulong, ulong)>(pairs);
+			writer.WriteSpanUnmanaged<int>(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_movedProxies));
 		}
 
 		public void Read(ref BinaryPackReader reader, byte version) {
@@ -443,6 +477,10 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			var moved = reader.ReadArrayUnmanaged<int>();
 			_movedProxies.Clear();
 			_movedProxies.AddRange(moved);
+			_movedProxySet.Clear();
+			foreach (var proxyKey in moved) {
+				_movedProxySet.Add(proxyKey);
+			}
 		}
 	}
 }

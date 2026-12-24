@@ -153,6 +153,9 @@ public abstract partial class Core<TWorld> {
 					var hullBounds = shape.ComputeAABB(FTransform.Identity);
 					ValidateBounds(hullBounds, extentLimit, parameterName);
 					break;
+				case ShapeType.Convex:
+					ValidateBounds(shape.ComputeAABB(FTransform.Identity), extentLimit, parameterName);
+					break;
 				default:
 					throw new NotSupportedException($"Shape type {shape.Type} is not supported by the physics engine.");
 			}
@@ -186,16 +189,17 @@ public abstract partial class Core<TWorld> {
 
 		public static void ValidateQuery(FWorldTransform transform, ShapeProxy proxy, FVector3 translation) {
 			ValidateTransform(transform, nameof(transform));
-			if (proxy.Count <= 0 || proxy.Count > B3Config.MaxShapeCastPoints)
+			if (proxy.Hull is null && proxy.Count is <= 0 or > B3Config.MaxShapeCastPoints)
 				throw new ArgumentException($"A shape query proxy must contain 1 to {B3Config.MaxShapeCastPoints} points.", nameof(proxy));
 			if (proxy.Radius < FP.Zero || proxy.Radius > MaximumStaticExtent)
 				throw new ArgumentOutOfRangeException(nameof(proxy), "Shape query radius is outside the supported range.");
-			var first = transform.Rotation * proxy.Points[0];
+			var points = proxy.PointSpan;
+			var first = transform.Rotation * points[0];
 			var lower = first;
 			var upper = first;
-			for (var i = 0; i < proxy.Count; i++) {
-				ValidateLocalBounds(proxy.Points[i], proxy.Radius, MaximumStaticExtent, nameof(proxy));
-				var point = transform.Rotation * proxy.Points[i];
+			foreach (ref readonly var localPoint in points) {
+				ValidateLocalBounds(localPoint, proxy.Radius, MaximumStaticExtent, nameof(proxy));
+				var point = transform.Rotation * localPoint;
 				lower = FVector3.MinComponents(lower, point);
 				upper = FVector3.MaxComponents(upper, point);
 			}
