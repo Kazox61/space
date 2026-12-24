@@ -1,5 +1,5 @@
 group_uniforms light;
-uniform vec4 shadow_tint: source_color = vec4(1.0);
+uniform vec4 shadow_tint: source_color = vec4(0.62, 0.62, 0.82, 0.8);
 uniform sampler2D shadown_curve : repeat_disable, filter_linear_mipmap;
 uniform float rim_light_size = 0.25;
 uniform float rim_light_intensity = 0.0;

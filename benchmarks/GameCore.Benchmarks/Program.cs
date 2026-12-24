@@ -1,5 +1,10 @@
 using PhysicsSmokeTest;
 
+if (args.Contains("--scaling", StringComparer.Ordinal)) {
+	PhysicsSmokeTest.Program.RunScalingBenchmarks();
+	return 0;
+}
+
 var enforce = args.Contains("--enforce", StringComparer.Ordinal);
 var physicsOnly = args.Contains("--physics", StringComparer.Ordinal);
 var navigationOnly = args.Contains("--navigation", StringComparer.Ordinal);

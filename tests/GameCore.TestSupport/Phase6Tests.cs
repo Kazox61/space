@@ -211,17 +211,12 @@ public static partial class Program {
 		Step(240);
 		Check("resting ball is asleep", BodyOperations.IsSleeping(ball));
 
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, FP.Half, FP.Zero), new FVector3(FP.Zero, FP.One + FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(Pos(1, 1, 0, 2), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
-		var dt = Space.GameCore.Const.DeltaTime.To32();
+		var character = SpawnCharacter(Pos(0, 3, 0, 2));
 		var startX = ball.Read<Body>().Transform.Position.X;
 		for (var tick = 0; tick < 90; tick++) {
-			StepMover(broadPhase, ref moverXf, ref moverVelocity, capsule, new FVector3(3.ToFP(), FP.Zero, FP.Zero), dt);
-			Step(1);
+			StepCharacter(character, new FVector3(3.ToFP(), FP.Zero, FP.Zero));
 		}
-		Check("the character mover's push wakes and moves a sleeping ball", ball.Read<Body>().Transform.Position.X > startX + Fixed64.FP.Half);
+		Check("the character's push wakes and moves a sleeping ball", ball.Read<Body>().Transform.Position.X > startX + Fixed64.FP.Half);
 		Shutdown();
 	}
 
@@ -234,25 +229,20 @@ public static partial class Program {
 		BodyOperations.CreateBody(obstacle, BodyType.Static, new FWorldTransform(Pos(5, 1, 0), FQuaternion.Identity));
 		ShapeFactory.CreateShape(obstacle, Shape.MakeBox(FVector3.Zero, new FVector3(2.ToFP(), FP.Half, 2.ToFP())));
 
-		// The crate rests against the side of the same 4x1x4 static box used by the sample level.
+		// The crate rests on the ground against the side of the same 4x1x4 static box used by the sample level.
 		var crate = CreateDynamicBox(Pos(5, 2, 0, 2), FP.Half);
 		Step(240);
 		Check("production-sized crate resting against a static box is asleep", BodyOperations.IsSleeping(crate));
 
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, -FP.Half, FP.Zero), new FVector3(FP.Zero, FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(Pos(5, 3, -2, 2), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
-		var dt = Space.GameCore.Const.DeltaTime.To32();
+		// The character stands behind the crate and walks into it, sliding it along the box.
+		var character = SpawnCharacter(Pos(5, 3, -2, 2));
 		var startZ = crate.Read<Body>().Transform.Position.Z;
-
 		for (var tick = 0; tick < 90; tick++) {
-			StepMover(broadPhase, ref moverXf, ref moverVelocity, capsule, new FVector3(FP.Zero, FP.Zero, 3.ToFP()), dt);
-			Step(1);
+			StepCharacter(character, new FVector3(FP.Zero, FP.Zero, 3.ToFP()));
 		}
 
-		Check("the character mover wakes a sleeping crate against a static box", !BodyOperations.IsSleeping(crate));
-		Check("the character mover slides a sleeping crate along a static box", crate.Read<Body>().Transform.Position.Z > startZ + Fixed64.FP.Half);
+		Check("the character wakes a sleeping crate against a static box", !BodyOperations.IsSleeping(crate));
+		Check("the character slides a sleeping crate along a static box", crate.Read<Body>().Transform.Position.Z > startZ + Fixed64.FP.Half);
 		Shutdown();
 	}
 
@@ -263,22 +253,17 @@ public static partial class Program {
 		var crate = CreateDynamicBox(Pos(0, 1, 0), FP.Half);
 		Step(180);
 
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, -FP.Half, FP.Zero), new FVector3(FP.Zero, FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(Pos(-3, 3, -3, 2), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
+		var character = SpawnCharacter(Pos(-3, 3, -3, 2));
 		var velocity = 7 * FVector3.Normalize(new FVector3(FP.One, FP.Zero, FP.One));
-		var dt = Space.GameCore.Const.DeltaTime.To32();
 
 		// Walking diagonally straight into the crate's vertical edge.
 		for (var tick = 0; tick < 40; tick++) {
-			StepMover(broadPhase, ref moverXf, ref moverVelocity, capsule, velocity, dt);
-			Step(1);
+			StepCharacter(character, velocity);
 		}
 
 		var cratePosition = crate.Read<Body>().Transform.Position;
-		Check("the character mover pushes a crate it walks into corner-first", cratePosition.X > Fixed64.FP.One && cratePosition.Z > Fixed64.FP.One);
-		Check("the crate does not stop the mover at its corner", moverXf.Position.X > Fixed64.FP.Zero);
+		Check("the character pushes a crate it walks into corner-first", cratePosition.X > Fixed64.FP.One && cratePosition.Z > Fixed64.FP.One);
+		Check("the crate does not stop the character at its corner", character.Read<Body>().Transform.Position.X > Fixed64.FP.Zero);
 		Shutdown();
 	}
 
@@ -449,20 +434,18 @@ public static partial class Program {
 		return (kinematics, dynamics);
 	}
 
-	private static void StepLoadMovers(BroadPhase broadPhase, FWorldTransform[] movers, int tick) {
-		var capsule = new Capsule(new FVector3(FP.Zero, FP.Half, FP.Zero), new FVector3(FP.Zero, FP.One + FP.Half, FP.Zero), FP.Half);
-		var dt = Space.GameCore.Const.DeltaTime.To32();
+	/// <summary>Sets every load character's intent for this tick; the caller steps the world.</summary>
+	private static void StepLoadMovers(BroadPhase broadPhase, W.Entity[] movers, int tick) {
 		for (var i = 0; i < movers.Length; i++) {
-			var velocity = FVector3.Zero;
 			var direction = ((tick / 120 + i) % 2 == 0 ? 2 : -2).ToFP();
-			StepMover(broadPhase, ref movers[i], ref velocity, capsule, new FVector3(direction, FP.Zero, FP.Zero), dt);
+			movers[i].Ref<CharacterMoveIntent>().Velocity = new Fixed64.FVector2(direction.To64(), Fixed64.FP.Zero);
 		}
 	}
 
-	private static FWorldTransform[] CreateLoadMovers() {
-		var movers = new FWorldTransform[4];
+	private static W.Entity[] CreateLoadMovers() {
+		var movers = new W.Entity[4];
 		for (var i = 0; i < movers.Length; i++) {
-			movers[i] = new FWorldTransform(Pos(-6 + 4 * i, 1, 0), FQuaternion.Identity);
+			movers[i] = SpawnCharacter(Pos(-6 + 4 * i, 3, 0, 2));
 		}
 		return movers;
 	}

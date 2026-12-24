@@ -16,7 +16,8 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 	/// full synchronization restore it with the component data, and derives islands each tick:
 	/// <list type="bullet">
 	/// <item>An island edge is a rigid (non-sensor, non-event-only) contact with manifold points,
-	/// the same "sim touching" rule box3d uses to link contacts. Static bodies never join islands.</item>
+	/// the same "sim touching" rule box3d uses to link contacts, or a <see cref="Joint"/> between two
+	/// bodies. Static bodies and the joint world anchor never join islands.</item>
 	/// <item>Every tick, before solving, any sleeping body linked to an awake body is woken, repeated
 	/// to a fixed point. Because sleeping bodies never move, their retained contact manifolds stay
 	/// exact, so this reproduces box3d's "wake the whole island" behavior without storing islands.</item>
@@ -60,6 +61,10 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 		}
 
+		/// <summary>Resolves a contact's cached body GID (<see cref="Contact.BodyA"/>/<see cref="Contact.BodyB"/>).</summary>
+		internal static bool TryGetBody(EntityGID bodyGid, out W.Entity bodyEntity) =>
+			bodyGid.TryUnpack<TWorld>(out bodyEntity) && bodyEntity.Has<Body>();
+
 		/// <summary>Resolves a shape GID to its owning body entity.</summary>
 		internal static bool TryGetBodyOfShape(EntityGID shapeGid, out W.Entity bodyEntity) {
 			bodyEntity = default;
@@ -83,13 +88,37 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				foreach (var contactEntity in W.Query<All<Contact>>().Entities()) {
 					ref readonly var contact = ref contactEntity.Read<Contact>();
 					if (!LinksIsland(contact)
-						|| !TryGetBodyOfShape(contact.ShapeA, out var bodyAEntity)
-						|| !TryGetBodyOfShape(contact.ShapeB, out var bodyBEntity)
+						|| !TryGetBody(contact.BodyA, out var bodyAEntity)
+						|| !TryGetBody(contact.BodyB, out var bodyBEntity)
 						|| bodyAEntity == bodyBEntity) {
 						continue;
 					}
 
 					ref var bodyA = ref bodyAEntity.Ref<Body>()!; // TryGetBodyOfShape only resolves entities with Body.
+					ref var bodyB = ref bodyBEntity.Ref<Body>()!;
+					if (IsSimulated(bodyA) && IsSleeping(bodyB)) {
+						WakeBody(ref bodyB);
+						changed = true;
+					} else if (IsSimulated(bodyB) && IsSleeping(bodyA)) {
+						WakeBody(ref bodyA);
+						changed = true;
+					}
+
+					if (IsSimulated(bodyA) && IsSimulated(bodyB)) {
+						edges.Add((bodyAEntity, bodyBEntity));
+					}
+				}
+
+				// Joints link islands like touching contacts (box3d's b3LinkJoint). World-anchored and
+				// static sides never join an island.
+				foreach (var jointEntity in W.Query<All<Joint>>().Entities()) {
+					ref readonly var joint = ref jointEntity.Read<Joint>();
+					if (!JointOperations.TryGetBody(joint.BodyA, out var bodyAEntity) || !JointOperations.TryGetBody(joint.BodyB, out var bodyBEntity)
+						|| bodyAEntity == bodyBEntity) {
+						continue;
+					}
+
+					ref var bodyA = ref bodyAEntity.Ref<Body>()!; // TryGetBody only resolves entities with Body.
 					ref var bodyB = ref bodyBEntity.Ref<Body>()!;
 					if (IsSimulated(bodyA) && IsSleeping(bodyB)) {
 						WakeBody(ref bodyB);

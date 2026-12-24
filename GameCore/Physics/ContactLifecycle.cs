@@ -106,7 +106,9 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			DestroyAll(runtime, contacts, broadPhase);
 		}
 
-		public static void DestroyContact(W.Entity contactEntity, BroadPhase broadPhase) {
+		public static void DestroyContact(W.Entity contactEntity, BroadPhase broadPhase) => DestroyContact(contactEntity, broadPhase, wakeBodies: true);
+
+		public static void DestroyContact(W.Entity contactEntity, BroadPhase broadPhase, bool wakeBodies) {
 			if (!contactEntity.Has<Contact>()) {
 				throw new InvalidOperationException("ContactLifecycle.DestroyContact requires a contact entity.");
 			}
@@ -120,7 +122,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 
 			// Removing support from a sleeping island must wake it (box3d's b3DestroyContact with
 			// wakeBodies): otherwise a stack resting on a destroyed or moved body would hang in the air.
-			if (PhysicsSleep.LinksIsland(contact)) {
+			if (wakeBodies && PhysicsSleep.LinksIsland(contact)) {
 				if (PhysicsSleep.TryGetBodyOfShape(contact.ShapeA, out var bodyA)) {
 					PhysicsSleep.WakeBody(bodyA);
 				}

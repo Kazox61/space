@@ -10,10 +10,14 @@
 [ext_resource type="Resource" path="res://maps/platform_recipe.tres" id="8_platform"]
 [ext_resource type="Resource" path="res://maps/crate_recipe.tres" id="9_crate"]
 [ext_resource type="Resource" path="res://maps/sphere_recipe.tres" id="10_sphere"]
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="toon_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="toon_curve"]
 
-[sub_resource type="StandardMaterial3D" id="DockMaterial"]
-albedo_color = Color(0.25, 0.35, 0.48, 1)
-roughness = 0.8
+[sub_resource type="ShaderMaterial" id="DockMaterial"]
+render_priority = 0
+shader = ExtResource("toon_shader")
+shader_parameter/albedo_color = Color(0.25, 0.35, 0.48, 1)
+shader_parameter/shadown_curve = ExtResource("toon_curve")
 
 [sub_resource type="Resource" id="DockBox"]
 script = ExtResource("3_box")

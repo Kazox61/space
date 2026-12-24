@@ -1,13 +1,15 @@
-[gd_resource type="StandardMaterial3D" format=3 uid="uid://crh4edqr4kdta"]
+[gd_resource type="ShaderMaterial" format=3 uid="uid://crh4edqr4kdta"]
 
 [ext_resource type="Texture2D" uid="uid://gsqnbniu2n63" path="res://material/grid.svg" id="1_h0jev"]
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="2_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="3_curve"]
 
 [resource]
-diffuse_mode = 1
-albedo_color = Color(0.2509804, 0.2509804, 0.2509804, 1)
-albedo_texture = ExtResource("1_h0jev")
-metallic_specular = 0.0
-uv1_scale = Vector3(0.25, 0.25, 0.25)
-uv1_offset = Vector3(0, -0.125, 0)
-uv1_triplanar = true
-uv1_world_triplanar = true
+render_priority = 0
+shader = ExtResource("2_shader")
+shader_parameter/albedo_color = Color(0.2509804, 0.2509804, 0.2509804, 1)
+shader_parameter/albedo_sampler = ExtResource("1_h0jev")
+shader_parameter/world_triplanar = true
+shader_parameter/triplanar_scale = 0.25
+shader_parameter/triplanar_offset = Vector3(0, -0.125, 0)
+shader_parameter/shadown_curve = ExtResource("3_curve")

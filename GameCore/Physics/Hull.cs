@@ -31,8 +31,8 @@ public readonly struct HullEdge {
 
 /// <summary>
 /// A solid box, represented as an oriented box hull. box3d's b3Hull is a general convex polytope
-/// (built via quickhull, with an arbitrary half-edge topology); this port only ever constructs
-/// hulls via <see cref="MakeBox"/>, so it specializes directly to the box's fixed 6-face/12-edge/
+/// (built via quickhull, with an arbitrary half-edge topology), which is <see cref="ConvexHull"/>
+/// here. Boxes are far more common, so they specialize directly to the box's fixed 6-face/12-edge/
 /// 8-vertex topology rather than porting the general half-edge hull data structure. This lets
 /// <see cref="Manifold"/>'s hull collision routines stay close to box3d's actual SAT + clipping
 /// algorithm (convex_manifold.c) while working with concrete, hardcoded topology instead of
@@ -249,19 +249,22 @@ public struct Hull {
 		new(FVector3.Backward, 4, 7, 6, 5),
 	};
 
-	/// <summary>The 12 edges of a box hull, each with the two face indices (into <see cref="Faces"/>) that share it.</summary>
+	/// <summary>
+	/// The 12 edges of a box hull, each with the two face indices (into <see cref="Faces"/>) that share it.
+	/// V0 to V1 runs counter-clockwise around FaceA and clockwise around FaceB; the Gauss map test needs that.
+	/// </summary>
 	public static readonly HullEdge[] Edges = {
 		new(0, 1, 4, 2),
 		new(1, 2, 4, 1),
 		new(2, 3, 4, 3),
 		new(3, 0, 4, 0),
-		new(4, 5, 5, 2),
-		new(5, 6, 5, 1),
-		new(6, 7, 5, 3),
-		new(7, 4, 5, 0),
-		new(0, 4, 0, 2),
+		new(4, 5, 2, 5),
+		new(5, 6, 1, 5),
+		new(6, 7, 3, 5),
+		new(7, 4, 0, 5),
+		new(0, 4, 2, 0),
 		new(1, 5, 1, 2),
-		new(2, 6, 1, 3),
+		new(2, 6, 3, 1),
 		new(3, 7, 0, 3),
 	};
 }

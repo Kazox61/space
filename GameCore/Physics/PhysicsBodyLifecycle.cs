@@ -21,6 +21,7 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 
 			ContactLifecycle.DestroyContactsForBody(bodyEntity, broadPhase);
+			JointOperations.DestroyJointsForBody(bodyEntity);
 
 			foreach (var shapeEntity in shapes) {
 				ShapeFactory.DestroyShape(shapeEntity, broadPhase);

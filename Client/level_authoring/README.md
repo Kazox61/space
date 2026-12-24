@@ -29,6 +29,9 @@ The recipe's `EntityType` decides which components the placement needs:
 | `Door` | `maps/door_recipe.tres` | Body, BoxShape, View, ZoneLink, DoorMotion | Health, Loot, Navigation, RailMotion | Kinematic |
 | `PressurePlate` | `maps/pressure_plate_recipe.tres` | Body, BoxShape, ZoneLink | Health, Loot, View, Navigation, DoorMotion, RailMotion | Static |
 | `Platform` | `maps/platform_recipe.tres` | Body, BoxShape, View, Navigation, ZoneLink, RailMotion | Health, Loot, DoorMotion | Kinematic |
+| `ExplosiveBarrel` | `maps/explosive_barrel_recipe.tres` | Health, Body, BoxShape, View | Loot, Navigation, ZoneLink, DoorMotion, RailMotion, SphereShape | Dynamic |
+
+An explosive barrel explodes when its health reaches zero (one projectile hit, since projectiles deal lethal damage): it pushes dynamic bodies away, damages everything with health within `ExplosiveRes.Radius` plus `Falloff` (other barrels included, so clusters chain-react), and is destroyed. The sample map has three beside the dummy gallery and one beside the crates.
 
 A door and a pressure plate are linked through a `ZoneLinkComponent` naming a `NavZone` id. The door's node transform is its closed pose; `DoorMotionComponent` sets how far it slides to open (in its own frame), its speed, and whether it starts open. While a door is not fully open its zone is blocked for navigation. A character stepping onto an empty plate toggles every door of the plate's zone. Plates are drawn by the map scene (give them a mesh child); doors have a view and move. In the sample map, `VaultDoor` fills the only doorway into a walled room (the `vault` zone) and opens by sliding into the wall beside it, so the open door never stands on walkable ground. `VaultPlate`, left of the player spawns, and `VaultPlateInside` both toggle it. Walls that should not be walked on get `NavigationComponent(ObstacleOnly)`.
 

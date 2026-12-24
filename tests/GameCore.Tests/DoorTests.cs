@@ -38,34 +38,42 @@ public sealed class DoorTests {
 	}
 
 	[Test]
-	public void EveryCharacterGetsOneSensorProxyThatFollowsIt() {
+	public void EveryCharacterCarriesATriggerCapsuleDownToItsFeet() {
 		CreateWorld<DoorTestWorld>(DoorLevel());
 		var player = AddPlayer<DoorTestWorld>(LocalChannel);
 		for (var i = 0; i < 30; i++) {
 			StepWithInput<DoorTestWorld>(new PlayerInput { MoveX = F.FP.One }, default);
 		}
 
-		var proxies = 0;
-		var followsPlayer = false;
-		foreach (var proxy in World<DoorTestWorld>.Query<All<SensorProxy>>().Entities()) {
-			proxies++;
-			if (proxy.Read<SensorProxy>().Owner == player.GID) {
-				var offset = proxy.Read<Body>().Transform.Position - player.Read<Transform>().ToWorldTransform().Position;
-				followsPlayer = Fixed32.FVector3.Length(offset) < Fixed32.FP.FromRatio(1, 100);
+		var triggers = CountCharacterTriggers();
+		var reachesFeet = false;
+		if (player.Has<World<DoorTestWorld>.Links<Shapes>>()) {
+			ref readonly var shapes = ref player.Read<World<DoorTestWorld>.Links<Shapes>>();
+			for (var i = 0; i < shapes.Length; i++) {
+				if (shapes[i].Value.TryUnpack<DoorTestWorld>(out var shape) && shape.Read<Shape>().Filter.CategoryBits == Filter.CharacterTriggerCategory) {
+					var capsule = shape.Read<Shape>().CapsuleShape;
+					reachesFeet = capsule.Center1.Y - capsule.Radius == player.Read<Mover>().FootOffset;
+				}
 			}
 		}
 		Assert.Multiple(() => {
-			Assert.That(proxies, Is.EqualTo(2), "one for the player, one for the navigation character");
-			Assert.That(followsPlayer, Is.True, "the proxy ends each tick where its character is");
+			Assert.That(triggers, Is.EqualTo(2), "one for the player, one for the navigation character");
+			Assert.That(reachesFeet, Is.True, "the trigger capsule reaches the character's feet");
 		});
 
-		player.Destroy();
+		Core<DoorTestWorld>.CharacterMoverOperations.DestroyCharacter(player);
 		Step<DoorTestWorld>();
-		var remaining = 0;
-		foreach (var _ in World<DoorTestWorld>.Query<All<SensorProxy>>().Entities()) {
-			remaining++;
+		Assert.That(CountCharacterTriggers(), Is.EqualTo(1), "a destroyed character's trigger goes with it");
+	}
+
+	private static int CountCharacterTriggers() {
+		var count = 0;
+		foreach (var shape in World<DoorTestWorld>.Query<All<Shape>>().Entities()) {
+			if (shape.Read<Shape>().Filter.CategoryBits == Filter.CharacterTriggerCategory) {
+				count++;
+			}
 		}
-		Assert.That(remaining, Is.EqualTo(1), "a destroyed character's proxy goes with it");
+		return count;
 	}
 
 	[Test]

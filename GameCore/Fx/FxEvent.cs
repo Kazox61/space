@@ -6,6 +6,8 @@ public enum FxKind : byte {
 	AttackStarted,
 	ShotReleased,
 	ProjectileHit,
+	/// <summary>An explosive barrel went off. Channel is the barrel's <see cref="Explosive.Key"/>; KeyTick is zero (a barrel explodes once).</summary>
+	Explosion,
 }
 
 /// <summary>

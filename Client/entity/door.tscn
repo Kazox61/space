@@ -3,9 +3,14 @@
 [ext_resource type="Script" path="res://synchronizer/EntityView.cs" id="1_view"]
 [ext_resource type="Script" path="res://synchronizer/view_behavior/TransformViewBehavior.cs" id="2_transform"]
 [ext_resource type="Script" path="res://synchronizer/view_behavior/BoxShapeSizeBehavior.cs" id="3_size"]
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="toon_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="toon_curve"]
 
-[sub_resource type="StandardMaterial3D" id="Material_door"]
-albedo_color = Color(0.25, 0.4, 0.6, 1)
+[sub_resource type="ShaderMaterial" id="Material_door"]
+render_priority = 0
+shader = ExtResource("toon_shader")
+shader_parameter/albedo_color = Color(0.25, 0.4, 0.6, 1)
+shader_parameter/shadown_curve = ExtResource("toon_curve")
 
 [sub_resource type="BoxMesh" id="Mesh_door"]
 size = Vector3(1, 1, 1)

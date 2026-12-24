@@ -1,6 +1,10 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="1_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="2_curve"]
 
 [resource]
-albedo_color = Color(1, 0.48, 0.08, 1)
-metallic = 0.25
-roughness = 0.35
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/albedo_color = Color(1, 0.48, 0.08, 1)
+shader_parameter/shadown_curve = ExtResource("2_curve")

@@ -36,8 +36,8 @@ public static partial class Distance {
 
 		ref readonly var proxyA = ref input.ProxyA;
 		ref readonly var proxyB = ref input.ProxyB;
-		ref readonly var pointsA = ref proxyA.Points;
-		ref readonly var pointsB = ref proxyB.Points;
+		var pointsA = proxyA.PointSpan;
+		var pointsB = proxyB.PointSpan;
 
 		// Far apart, GJK's own dot products wrap (see SaturatingLengthSqr) and it returns garbage, so
 		// answer from bounding spheres instead: their gap is a lower bound on the true distance and
@@ -167,8 +167,8 @@ public static partial class Distance {
 			if (simplex.Count == MaxSimplexVertices) {
 				// Overlap. box3d's own b3ShapeDistance leaves Normal at its default here too (no
 				// well-defined separating normal for a confirmed 4-point Minkowski-difference
-				// overlap) -- harmless for callers that only read Distance/Fraction (e.g.
-				// CharacterMover.CastMover), but a caller that also needs a normal (e.g. a ground
+				// overlap) -- harmless for callers that only read Distance/Fraction (e.g. a
+				// shape cast), but a caller that also needs a normal (e.g. a ground
 				// probe checking slope) would otherwise silently get (0,0,0) and misread it as "not
 				// standable." A same-point fallback from the witness points is still meaningful even
 				// under deep overlap, so populate it rather than leaving it blank.
@@ -379,15 +379,16 @@ public static partial class Distance {
 
 	/// <summary>Center (points' average, in frame A) and radius of a sphere around a proxy's core points.</summary>
 	internal static FVector3 ProxyBoundingSphere(in ShapeProxy proxy, FMatrix3 rotation, FVector3 position, out FP radius) {
+		var points = proxy.PointSpan;
 		var sum = FVector3.Zero;
-		for (var i = 0; i < proxy.Count; i++) {
-			sum += proxy.Points[i];
+		foreach (ref readonly var point in points) {
+			sum += point;
 		}
 
 		var localCenter = sum / proxy.Count;
 		var radiusSqr = FP.Zero;
-		for (var i = 0; i < proxy.Count; i++) {
-			radiusSqr = FP.Max(radiusSqr, SaturatingLengthSqr(proxy.Points[i] - localCenter));
+		foreach (ref readonly var point in points) {
+			radiusSqr = FP.Max(radiusSqr, SaturatingLengthSqr(point - localCenter));
 		}
 
 		radius = FP.Sqrt(radiusSqr);

@@ -14,6 +14,8 @@ public enum LevelEntityType : byte {
 	/// <summary>A kinematic box that patrols between two stops and can represent a navigation link.</summary>
 	Platform = 5,
 	Sphere = 6,
+	/// <summary>A dynamic box with health that explodes when it reaches zero, pushing bodies and damaging anything with health nearby.</summary>
+	ExplosiveBarrel = 7,
 }
 
 public enum LootKind : byte {

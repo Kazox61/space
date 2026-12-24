@@ -54,7 +54,7 @@ public sealed class PlatformTests {
 
 		Assert.Multiple(() => {
 			Assert.That(player.Read<Mover>().Grounded, Is.False);
-			Assert.That(player.Read<Mover>().InheritedVelocity.X, Is.EqualTo(FP.One));
+			Assert.That(F.FConversions.ToDouble(player.Read<Body>().LinearVelocity.X.To64()), Is.EqualTo(1).Within(0.05), "the jump keeps the platform's velocity");
 			Assert.That(ToDouble(player.Read<Transform>().Position.X - jumpX), Is.GreaterThan(0.25), "the jump retains platform momentum");
 		});
 	}

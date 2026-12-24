@@ -6,14 +6,20 @@
 [ext_resource type="Script" path="res://level_authoring/EntityComponent.cs" id="4_component"]
 [ext_resource type="Script" path="res://level_authoring/BoxShapeComponent.cs" id="5_box"]
 [ext_resource type="Script" path="res://level_authoring/NavigationComponent.cs" id="6_nav"]
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="toon_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="toon_curve"]
 
-[sub_resource type="StandardMaterial3D" id="AreaMaterial"]
-albedo_color = Color(0.22, 0.14, 0.3, 1)
-roughness = 0.85
+[sub_resource type="ShaderMaterial" id="AreaMaterial"]
+render_priority = 0
+shader = ExtResource("toon_shader")
+shader_parameter/albedo_color = Color(0.22, 0.14, 0.3, 1)
+shader_parameter/shadown_curve = ExtResource("toon_curve")
 
-[sub_resource type="StandardMaterial3D" id="WallMaterial"]
-albedo_color = Color(0.55, 0.3, 0.75, 1)
-roughness = 0.7
+[sub_resource type="ShaderMaterial" id="WallMaterial"]
+render_priority = 0
+shader = ExtResource("toon_shader")
+shader_parameter/albedo_color = Color(0.55, 0.3, 0.75, 1)
+shader_parameter/shadown_curve = ExtResource("toon_curve")
 
 [sub_resource type="BoxMesh" id="AreaMesh"]
 size = Vector3(28, 0.02, 22)

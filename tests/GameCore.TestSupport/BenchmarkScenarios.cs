@@ -36,101 +36,35 @@ public static partial class Program {
 		boxBody.Set(new Body { Type = BodyType.Static, Transform = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.One, Fixed64.FP.FromRatio(-6, 1)), FQuaternion.Identity) });
 		ShapeFactory.CreateShape(boxBody, Shape.MakeBox(FVector3.Zero, new FVector3(2.ToFP(), FP.Half, 2.ToFP())));
 
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, FP.Half, FP.Zero), new FVector3(FP.Zero, FP.One + FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.One, Fixed64.FP.Zero), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
-		var grounded = false;
-		var pogoVelocity = FP.Zero;
-		var jumpCooldown = FP.Zero;
-		var gravity = new FVector3(FP.Zero, -FP.FromRatio(10, 1), FP.Zero);
-		var dt = Space.GameCore.Const.DeltaTime.To32();
-		var pogoHertz = FP.FromRatio(4, 1);
-		var pogoDampingRatio = FP.FromRatio(7, 10);
+		var character = SpawnCharacter(new FPos(Fixed64.FP.Zero, Fixed64.FP.FromRatio(3, 2), Fixed64.FP.Zero));
 
 		// Let the scene settle first, matching the real game's steady state (resting bodies, not free-falling).
 		for (var tick = 0; tick < 120; tick++) {
-			StepMoverWithGravity(broadPhase, ref moverXf, ref moverVelocity, ref grounded, ref pogoVelocity, ref jumpCooldown, capsule, FVector3.Zero, false, gravity, FP.FromRatio(8, 1), dt);
-			W.Tick();
-			Systems.Update();
+			StepCharacter(character, FVector3.Zero);
 		}
 
 		const int sampleTicks = 600;
 
-		var swPhysicsOnly = Stopwatch.StartNew();
+		var swIdle = Stopwatch.StartNew();
 		for (var tick = 0; tick < sampleTicks; tick++) {
-			W.Tick();
-			Systems.Update();
+			StepCharacter(character, FVector3.Zero);
 		}
-		swPhysicsOnly.Stop();
+		swIdle.Stop();
 
-		var swWithMoverNoRay = Stopwatch.StartNew();
+		var swWalking = Stopwatch.StartNew();
 		for (var tick = 0; tick < sampleTicks; tick++) {
-			var target = moverXf.Position + dt * moverVelocity;
-			var planes = new MoverPlaneBuffer();
-			for (var iteration = 0; iteration < 5; iteration++) {
-				planes.Clear();
-				CharacterMover.CollideMover(broadPhase, moverXf, capsule, ref planes);
-				var (delta, _) = MoverSolver.SolvePlanes(target - moverXf.Position, ref planes);
-				var fraction = CharacterMover.CastMover(broadPhase, moverXf, capsule, delta, FP.One);
-				delta *= fraction;
-				moverXf.Position += delta;
-				if (FVector3.LengthSqr(delta) < FP.FromRatio(1, 100) * FP.FromRatio(1, 100)) {
-					break;
-				}
-			}
-			CharacterMover.ApplyPushImpulses(moverXf, moverVelocity, in planes);
-			W.Tick();
-			Systems.Update();
+			var angle = FP.FromRatio(tick % 120, 1) * (2 * FP.Pi) / FP.FromRatio(120, 1);
+			StepCharacter(character, new FVector3(FP.Sin(angle) * 5, FP.Zero, FP.Cos(angle) * 5));
 		}
-		swWithMoverNoRay.Stop();
+		swWalking.Stop();
 
-		var swWithMoverAndRay = Stopwatch.StartNew();
-		for (var tick = 0; tick < sampleTicks; tick++) {
-			_ = CharacterMover.UpdatePogoGrounding(broadPhase, moverXf, capsule, dt, pogoHertz, pogoDampingRatio, FP.Zero, FP.FromRatio(7071, 10000), ref pogoVelocity);
-			var target = moverXf.Position + dt * moverVelocity + dt * pogoVelocity * FVector3.Up;
-			var planes = new MoverPlaneBuffer();
-			for (var iteration = 0; iteration < 5; iteration++) {
-				planes.Clear();
-				CharacterMover.CollideMover(broadPhase, moverXf, capsule, ref planes);
-				var (delta, _) = MoverSolver.SolvePlanes(target - moverXf.Position, ref planes);
-				var fraction = CharacterMover.CastMover(broadPhase, moverXf, capsule, delta, FP.One);
-				delta *= fraction;
-				moverXf.Position += delta;
-				if (FVector3.LengthSqr(delta) < FP.FromRatio(1, 100) * FP.FromRatio(1, 100)) {
-					break;
-				}
-			}
-			CharacterMover.ApplyPushImpulses(moverXf, moverVelocity, in planes);
-			W.Tick();
-			Systems.Update();
-		}
-		swWithMoverAndRay.Stop();
-
-		Console.WriteLine($"  Systems.Update() alone:              {swPhysicsOnly.Elapsed.TotalMilliseconds / sampleTicks * 1000:F1} us/tick");
-		Console.WriteLine($"  + full mover step (no grounded ray): {swWithMoverNoRay.Elapsed.TotalMilliseconds / sampleTicks * 1000:F1} us/tick");
-		Console.WriteLine($"  + full mover step (with pogo ray):   {swWithMoverAndRay.Elapsed.TotalMilliseconds / sampleTicks * 1000:F1} us/tick");
+		Console.WriteLine($"  tick with a standing character: {swIdle.Elapsed.TotalMilliseconds / sampleTicks * 1000:F1} us/tick");
+		Console.WriteLine($"  tick with a walking character:  {swWalking.Elapsed.TotalMilliseconds / sampleTicks * 1000:F1} us/tick");
 
 		foreach (var burst in new[] { 30, 60, 120, 240 }) {
 			var sw = Stopwatch.StartNew();
 			for (var tick = 0; tick < burst; tick++) {
-				_ = CharacterMover.UpdatePogoGrounding(broadPhase, moverXf, capsule, dt, pogoHertz, pogoDampingRatio, FP.Zero, FP.FromRatio(7071, 10000), ref pogoVelocity);
-				var target = moverXf.Position + dt * moverVelocity + dt * pogoVelocity * FVector3.Up;
-				var planes = new MoverPlaneBuffer();
-				for (var iteration = 0; iteration < 5; iteration++) {
-					planes.Clear();
-					CharacterMover.CollideMover(broadPhase, moverXf, capsule, ref planes);
-					var (delta, _) = MoverSolver.SolvePlanes(target - moverXf.Position, ref planes);
-					var fraction = CharacterMover.CastMover(broadPhase, moverXf, capsule, delta, FP.One);
-					delta *= fraction;
-					moverXf.Position += delta;
-					if (FVector3.LengthSqr(delta) < FP.FromRatio(1, 100) * FP.FromRatio(1, 100)) {
-						break;
-					}
-				}
-				CharacterMover.ApplyPushImpulses(moverXf, moverVelocity, in planes);
-				W.Tick();
-				Systems.Update();
+				StepCharacter(character, new FVector3(5.ToFP(), FP.Zero, FP.Zero));
 			}
 			sw.Stop();
 			Console.WriteLine($"  resim burst of {burst,3} ticks: {sw.Elapsed.TotalMilliseconds:F2} ms total ({sw.Elapsed.TotalMilliseconds / burst:F3} ms/tick) -- {(sw.Elapsed.TotalMilliseconds > 16.67 ? "EXCEEDS a 60fps frame budget" : "within a 60fps frame budget")}");

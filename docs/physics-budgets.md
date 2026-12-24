@@ -25,11 +25,14 @@ exist, 45 of them solved each tick.
 | Budget | Limit | Typical measurement | Enforced by |
 | --- | --- | --- | --- |
 | Managed allocation, steady-state tick | 0 bytes/tick | 0 bytes/tick (Debug and Release) | `SteadyStateAllocationTest`, every harness run |
-| Regular tick, average (physics + 4 movers) | 1.0 ms | ~0.2 ms | `bench --enforce` |
-| Typical rollback burst: snapshot load + 30 ticks | 8.0 ms (half a 60 Hz frame) | ~3.5-5 ms | `bench --enforce` |
-| Full-capacity rollback burst: snapshot load + 125 ticks | 33.3 ms (two 60 Hz frames) | ~12-20 ms | `bench --enforce` |
+| Regular tick, average (physics + 4 movers) | 1.0 ms | ~0.06 ms | `bench --enforce` |
+| Typical rollback burst: snapshot load + 30 ticks | 8.0 ms (half a 60 Hz frame) | ~1.2 ms | `bench --enforce` |
+| Full-capacity rollback burst: snapshot load + 125 ticks | 33.3 ms (two 60 Hz frames) | ~5.5 ms | `bench --enforce` |
 
-Timing figures are Release builds on a developer laptop. Budgets keep roughly
+Timing figures are Release builds on a developer laptop, measured with
+`TieredCompilationQuickJit=false` (set in `Directory.Build.props`; see
+`docs/physics-performance-plan.md`, phase 1). Figures before 2026-12-10 were 3-5x higher
+because much of the simulation still ran as tier-0 JIT code. Budgets keep roughly
 2x headroom so shared CI runners do not flake.
 
 The typical burst covers 500 ms of rollback, which is more than the
@@ -69,7 +72,7 @@ reports tree height against a balanced tree, plus the area ratio. The client
 overlay (F3, see `Client/setup/PhysicsDebugView.cs`) shows both live.
 
 On the load scene, the solve phase dominates the physics step, and character
-movers cost about as much as the rest of the physics step. The next scaling
-steps would be broad-phase CCD candidate pruning (CCD currently scans every
-proxy once per tick when any fast body exists) and, only if profiling
-justifies it, Phase 7's graph coloring and SIMD.
+movers cost about as much as the rest of the physics step. CCD finds the
+targets of ordinary fast bodies through the static tree; explicit bullets still
+test every proxy, because they also hit moving bodies. The next scaling step,
+only if profiling justifies it, would be Phase 7's graph coloring and SIMD.

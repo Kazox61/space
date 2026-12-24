@@ -3,4 +3,19 @@
   <PropertyGroup Condition="'$(Configuration)' == 'ExportRelease'">
     <Optimize>true</Optimize>
   </PropertyGroup>
+
+  <!--
+    JIT simulation code fully optimized on first call instead of starting at tier 0. Tiering
+    promotes the per-tick physics and navigation code too slowly: after ~1000 ticks the physics
+    tick still measured 5x slower (0.30 vs 0.06 ms) than fully optimized code, and every rollback
+    burst with it (docs/physics-performance-plan.md, phase 1). Precompiled (ReadyToRun) framework
+    code keeps tiering, so startup is not slowed.
+
+    This lands in each app's runtimeconfig.json: exported clients, the server, tests and benchmarks.
+    A game launched from the Godot editor uses the editor's runtimeconfig instead; start the editor
+    with DOTNET_TC_QuickJit=0 in its environment to get the same behavior there.
+  -->
+  <PropertyGroup>
+    <TieredCompilationQuickJit>false</TieredCompilationQuickJit>
+  </PropertyGroup>
 </Project>

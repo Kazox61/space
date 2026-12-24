@@ -65,522 +65,318 @@ public static partial class Program {
 		Shutdown();
 	}
 
+	private const int CharacterInputChannel = 1;
+
 	/// <summary>
-	/// Runs one CharacterMover step exactly as CharacterMoverSystem does per tick (see its remarks):
-	/// collide -&gt; solve -&gt; cast -&gt; move, repeated up to 5 times, then the dynamic-body push impulse
-	/// and velocity clip. Standalone here since these are plain functions over BroadPhase/Capsule --
-	/// no ECS Transform/Mover components or Session needed, so the algorithm is testable directly.
+	/// A dynamic-mover character exactly as the game builds one (Player/NavCharacter): Transform at the
+	/// body origin, the standing Mover capsule and an intent. Its body, shapes and mover joint are
+	/// created right away (the game does this on the character's first CharacterMoverSystem tick).
 	/// </summary>
-	private static void StepMover(BroadPhase broadPhase, ref FWorldTransform moverXf, ref FVector3 moverVelocity, Capsule capsule, FVector3 desiredVelocity, FP dt) {
-		moverVelocity = desiredVelocity;
-		var target = moverXf.Position + dt * moverVelocity;
+	private static W.Entity SpawnCharacter(FPos position, int filterGroup = 0, bool instantVelocity = false) {
+		var character = W.NewEntity<Default>();
+		character.Set(
+			new Transform { Position = new Fixed64.FVector3(position.X, position.Y, position.Z), Rotation = Fixed64.FQuaternion.Identity },
+			Mover.Standing(filterGroup, instantVelocity),
+			new CharacterMoveIntent());
+		CharacterMoverOperations.CreateCharacterBody(character, Systems.GetResource<CharacterRes>());
+		return character;
+	}
 
-		var planes = new MoverPlaneBuffer();
-		var tolerance = FP.FromRatio(1, 100);
-		for (var iteration = 0; iteration < 5; iteration++) {
-			planes.Clear();
-			CharacterMover.CollideMover(broadPhase, moverXf, capsule, ref planes);
+	/// <summary>Sets the character's intent (horizontal velocity, optional jump) and runs one full tick.</summary>
+	private static void StepCharacter(W.Entity character, FVector3 desiredVelocity, bool jump = false) {
+		ref var intent = ref character.Ref<CharacterMoveIntent>();
+		intent.Velocity = new Fixed64.FVector2(desiredVelocity.X.To64(), desiredVelocity.Z.To64());
+		intent.Jump = jump;
+		W.Tick();
+		Systems.Update();
+		character.Ref<CharacterMoveIntent>().Jump = false;
+	}
 
-			var (delta, _) = MoverSolver.SolvePlanes(target - moverXf.Position, ref planes);
-			var fraction = CharacterMover.CastMover(broadPhase, moverXf, capsule, delta, FP.One);
-			delta *= fraction;
-			moverXf.Position += delta;
+	private static double CharacterY(W.Entity character) => Fixed64.FConversions.ToDouble(character.Read<Body>().Transform.Position.Y);
 
-			if (FVector3.LengthSqr(delta) < tolerance * tolerance) {
-				break;
-			}
-		}
-
-		CharacterMover.ApplyPushImpulses(moverXf, moverVelocity, in planes);
-		moverVelocity = MoverSolver.ClipVector(moverVelocity, in planes);
+	private static W.Entity CreateGround(int halfExtent = 40) {
+		var ground = W.NewEntity<Default>();
+		BodyOperations.CreateBody(ground, BodyType.Static, new FWorldTransform(FPos.Zero, FQuaternion.Identity));
+		ShapeFactory.CreateShape(ground, Shape.MakeBox(FVector3.Zero, new FVector3(halfExtent.ToFP(), FP.Half, halfExtent.ToFP())));
+		return ground;
 	}
 
 	/// <summary>
-	/// Same as <see cref="StepMover"/> but mirrors CharacterMoverSystem's full per-tick logic including
-	/// gravity, box3d's pogo-stick ground check, and the jump-cooldown gate (see
-	/// Mover.JumpCooldown's remarks) that keeps a fresh jump from being immediately re-grounded and
-	/// zeroed out one tick later.
-	/// </summary>
-	private static void StepMoverWithGravity(BroadPhase broadPhase, ref FWorldTransform moverXf, ref FVector3 moverVelocity, ref bool grounded, ref FP pogoVelocity, ref FP jumpCooldown, Capsule capsule, FVector3 horizontalVelocity, bool jumpPressed, FVector3 gravity, FP jumpForce, FP dt) {
-		// Matches CharacterRes's defaults (0.2s).
-		var jumpCooldownTime = FP.FromRatio(2, 10);
-
-		if (jumpPressed && grounded) {
-			moverVelocity.Y = jumpForce;
-			grounded = false;
-			jumpCooldown = jumpCooldownTime;
-		} else if (grounded) {
-			moverVelocity.Y = FP.Zero;
-		}
-
-		jumpCooldown = FP.Max(FP.Zero, jumpCooldown - dt);
-
-		moverVelocity = new FVector3(horizontalVelocity.X, moverVelocity.Y + gravity.Y * dt, horizontalVelocity.Z);
-
-		// Matches CharacterRes's defaults (4 Hz, 0.7 damping ratio).
-		grounded = CharacterMover.UpdatePogoGrounding(broadPhase, moverXf, capsule, dt, FP.FromRatio(4, 1), FP.FromRatio(7, 10), jumpCooldown, FP.FromRatio(7071, 10000), ref pogoVelocity);
-
-		var target = moverXf.Position + dt * moverVelocity + dt * pogoVelocity * FVector3.Up;
-
-		var planes = new MoverPlaneBuffer();
-		var tolerance = FP.FromRatio(1, 100);
-		for (var iteration = 0; iteration < 5; iteration++) {
-			planes.Clear();
-			CharacterMover.CollideMover(broadPhase, moverXf, capsule, ref planes);
-
-			var (delta, _) = MoverSolver.SolvePlanes(target - moverXf.Position, ref planes);
-			var fraction = CharacterMover.CastMover(broadPhase, moverXf, capsule, delta, FP.One);
-			delta *= fraction;
-			moverXf.Position += delta;
-
-			if (FVector3.LengthSqr(delta) < tolerance * tolerance) {
-				break;
-			}
-		}
-
-		CharacterMover.ApplyPushImpulses(moverXf, moverVelocity, in planes);
-		moverVelocity = MoverSolver.ClipVector(moverVelocity, in planes);
-	}
-
-	/// <summary>
-	/// Regression test for gravity/ground-detection/jump (CharacterMoverSystem): a mover dropped above
-	/// the ground falls and settles feet-flush with the pogo suspension's equilibrium height (see
-	/// CharacterMover.UpdatePogoGrounding's remarks on why this project uses
-	/// <c>pogoRestLength = radius</c>, not box3d's literal <c>3*radius</c>), and is reported
-	/// grounded; jumping applies an upward velocity impulse and visibly displaces the mover above
-	/// that equilibrium; it then falls back and lands again. Unlike the old plane-derived check,
-	/// grounded is recomputed from the *pre-movement* position every tick (matching box3d's own
-	/// ordering: the ray runs before SolveMove's movement loop), so it isn't expected to clear in
-	/// the exact same tick a jump is pressed -- only once the mover has actually risen out of the
-	/// ray's range on a later tick (or immediately, here, via Mover.JumpCooldown).
+	/// A character dropped above the ground falls, lands with its feet on the surface (the pogo holds
+	/// the body origin one unit up), and is grounded; a jump lifts it clearly and it lands again.
 	/// </summary>
 	private static void MoverFallsLandsAndJumpsTest() {
 		Console.WriteLine("--- MoverFallsLandsAndJumpsTest ---");
 		Bootstrap();
+		CreateGround();
+		var character = SpawnCharacter(Pos(0, 4, 0));
+		const double restY = 1.5; // ground top 0.5 + one unit to the body origin
 
-		var groundBody = W.NewEntity<Default>();
-		groundBody.Set(new Body {
-			Type = BodyType.Static,
-			Transform = new FWorldTransform(FPos.Zero, FQuaternion.Identity),
-		});
-		ShapeFactory.CreateShape(groundBody, Shape.MakeBox(FVector3.Zero, new FVector3(40.ToFP(), FP.Half, 40.ToFP())));
-
-		var broadPhase = W.GetResource<BroadPhase>();
-		// Capsule centered on the mover's own Transform origin, matching Player.cs's real convention
-		// (Transform.Position is the capsule's center, like every other Body-owning entity in this
-		// project -- see Player.cs's remarks).
-		var capsule = new Capsule(new FVector3(FP.Zero, -FP.Half, FP.Zero), new FVector3(FP.Zero, FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.FromRatio(5, 1), Fixed64.FP.Zero), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
-		var grounded = false;
-		var pogoVelocity = FP.Zero;
-		var jumpCooldown = FP.Zero;
-		var gravity = new FVector3(FP.Zero, -FP.FromRatio(10, 1), FP.Zero);
-		var jumpForce = FP.FromRatio(12, 1);
-		var dt = Space.GameCore.Const.DeltaTime.To32();
-
-		// Ground top is at y=0.5; the pogo ray hovers Center1 (y=-0.5 local) at pogoRestLength=
-		// radius=0.5 above that -- equilibrium Center1_world = 0.5 + 0.5 = 1.0, so
-		// moverXf.Position.Y = 1.0 - Center1.Y(-0.5) = 1.5, i.e. feet (Center1 - radius) flush with
-		// the ground. Matches Player.cs's spawn Y exactly.
-		const double equilibriumY = 1.5;
-
-		for (var tick = 0; tick < 90; tick++) {
-			StepMoverWithGravity(broadPhase, ref moverXf, ref moverVelocity, ref grounded, ref pogoVelocity, ref jumpCooldown, capsule, FVector3.Zero, false, gravity, jumpForce, dt);
-			W.Tick();
-			Systems.Update();
-
+		for (var tick = 0; tick < 120; tick++) {
+			StepCharacter(character, FVector3.Zero);
 		}
+		var landedY = CharacterY(character);
+		Check($"the character lands at the pogo's rest height (y {landedY:F3}, expected {restY})", Math.Abs(landedY - restY) < 0.03);
+		Check("the character is grounded after landing", character.Read<Mover>().Grounded);
+		Check("the pogo joint holds the character up from the ground",
+			character.Read<Mover>().PogoJoint.TryUnpack<TestWorld>(out var pogo) && pogo.Read<Joint>().BodyA == character.Read<Mover>().GroundBody
+			&& pogo.Read<Joint>().Data.Pogo.Hertz > FP.Zero);
 
-		var yAfterFalling = Fixed64.FConversions.ToDouble(moverXf.Position.Y);
-		Console.WriteLine($"  after falling: y={yAfterFalling:F4} grounded={grounded}");
-		Check($"mover lands and settles at the pogo equilibrium height (~{equilibriumY})", Math.Abs(yAfterFalling - equilibriumY) < 0.05);
-		Check("mover is reported grounded after landing", grounded);
+		StepCharacter(character, FVector3.Zero, jump: true);
+		var jumpSpeed = character.Read<Body>().LinearVelocity.Y.ToDouble();
+		Check($"a jump launches the character upward ({jumpSpeed:F2})", jumpSpeed > 5);
+		Check("a jumping character is not grounded", !character.Read<Mover>().Grounded && character.Read<Mover>().Jumping);
 
-		// Jump for exactly one tick (edge-triggered, like Godot's IsActionJustPressed).
-		StepMoverWithGravity(broadPhase, ref moverXf, ref moverVelocity, ref grounded, ref pogoVelocity, ref jumpCooldown, capsule, FVector3.Zero, true, gravity, jumpForce, dt);
-		Check("jump applies a large upward velocity impulse", moverVelocity.Y.ToDouble() > jumpForce.ToDouble() * 0.9);
-		W.Tick();
-		Systems.Update();
-
-		// Jump force 12 over gravity 10 takes ~1.2s (72 ticks) just to reach the peak -- give the
-		// ascent loop enough budget to actually capture it, not cut it off mid-flight.
-		var maxYAfterJump = Fixed64.FConversions.ToDouble(moverXf.Position.Y);
-		for (var tick = 0; tick < 80; tick++) {
-			StepMoverWithGravity(broadPhase, ref moverXf, ref moverVelocity, ref grounded, ref pogoVelocity, ref jumpCooldown, capsule, FVector3.Zero, false, gravity, jumpForce, dt);
-			W.Tick();
-			Systems.Update();
-			maxYAfterJump = Math.Max(maxYAfterJump, Fixed64.FConversions.ToDouble(moverXf.Position.Y));
+		var maxY = 0.0;
+		for (var tick = 0; tick < 30; tick++) {
+			StepCharacter(character, FVector3.Zero);
+			maxY = Math.Max(maxY, CharacterY(character));
 		}
+		Check($"the jump rises well above the rest height (max {maxY:F3})", maxY > restY + 1);
 
-		Console.WriteLine($"  peak height after jump: {maxYAfterJump:F4} (equilibrium: {equilibriumY})");
-		Check("jump visibly displaces the mover above the pogo equilibrium height", maxYAfterJump > equilibriumY + 0.1);
-
-		// Let it fall back down and land again -- descent from the peak takes about as long as the
-		// ascent did, plus margin to actually settle.
-		for (var tick = 0; tick < 200; tick++) {
-			StepMoverWithGravity(broadPhase, ref moverXf, ref moverVelocity, ref grounded, ref pogoVelocity, ref jumpCooldown, capsule, FVector3.Zero, false, gravity, jumpForce, dt);
-			W.Tick();
-			Systems.Update();
+		for (var tick = 0; tick < 120; tick++) {
+			StepCharacter(character, FVector3.Zero);
 		}
-
-		var yAfterLandingAgain = Fixed64.FConversions.ToDouble(moverXf.Position.Y);
-		Console.WriteLine($"  after falling back down: y={yAfterLandingAgain:F4} grounded={grounded}");
-		Check("mover lands again after the jump", Math.Abs(yAfterLandingAgain - equilibriumY) < 0.05);
-		Check("mover is grounded again after landing", grounded);
-
+		Check($"the character lands again at rest height (y {CharacterY(character):F3})", Math.Abs(CharacterY(character) - restY) < 0.03);
+		Check("the character is grounded again", character.Read<Mover>().Grounded && !character.Read<Mover>().Jumping);
 		Shutdown();
 	}
 
-	/// <summary>
-	/// Regression test for the kinematic-body pushing bug: driving the player as a plain Kinematic
-	/// Body straight through the contact solver (the old MovementSystem) caused a violent velocity
-	/// spike on first contact (sphere speed jumped to ~7, matching the mover's own speed almost 1:1)
-	/// and briefly punched the sphere through the ground (y dropping to ~0.23 against a 0.5 ground
-	/// top). Same spawn parameters as SpawnSphereSystem/SpawnPlayerSystem; drives the mover via
-	/// <see cref="StepMover"/> instead of a Body this time.
-	/// </summary>
+	/// <summary>A character walking into a resting sphere pushes it along without launching it or pressing it into the ground.</summary>
 	private static void MoverPushesRestingSphereStablyTest() {
 		Console.WriteLine("--- MoverPushesRestingSphereStablyTest ---");
 		Bootstrap();
-
-		var groundBody = W.NewEntity<Default>();
-		groundBody.Set(new Body {
-			Type = BodyType.Static,
-			Transform = new FWorldTransform(FPos.Zero, FQuaternion.Identity),
-		});
-		ShapeFactory.CreateShape(groundBody, Shape.MakeBox(FVector3.Zero, new FVector3(40.ToFP(), FP.Half, 40.ToFP())));
-
-		var spherePosition = FVector3.Up * 50 + FVector3.Forward * 2;
-		var sphereBody = W.NewEntity<Default>();
-		sphereBody.Set(new Body {
-			Type = BodyType.Dynamic,
-			GravityScale = FP.One,
-			Transform = new FWorldTransform(FPos.FromLocal(spherePosition), FQuaternion.Identity),
-		});
-		var sphereShape = Shape.MakeSphere(FVector3.Zero, FP.One);
-		sphereShape.Density = FP.One;
-		ShapeFactory.CreateShape(sphereBody, sphereShape);
-
-		// Let the sphere settle on the ground first, same as the real game does before a player ever reaches it.
-		for (var tick = 0; tick < 200; tick++) {
-			W.Tick();
-			Systems.Update();
+		CreateGround();
+		var sphereBody = CreateDynamicSphere(Pos(0, 3, 3), FP.One);
+		var character = SpawnCharacter(Pos(0, 3, 0, 2));
+		for (var tick = 0; tick < 120; tick++) {
+			StepCharacter(character, FVector3.Zero);
 		}
-
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, FP.Half, FP.Zero), new FVector3(FP.Zero, FP.One + FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.One, Fixed64.FP.Zero), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
-		var moveVelocity = new FVector3(FP.Zero, FP.Zero, FP.FromRatio(7, 1));
-		var dt = Space.GameCore.Const.DeltaTime.To32();
 
 		var minSphereY = double.MaxValue;
 		var maxSphereSpeed = 0.0;
-
 		for (var tick = 0; tick < 180; tick++) {
-			StepMover(broadPhase, ref moverXf, ref moverVelocity, capsule, moveVelocity, dt);
-
-			W.Tick();
-			Systems.Update();
-
+			StepCharacter(character, new FVector3(FP.Zero, FP.Zero, 7.ToFP()));
 			var (_, sy, _, speed) = SampleSphere(sphereBody);
 			minSphereY = Math.Min(minSphereY, sy);
 			maxSphereSpeed = Math.Max(maxSphereSpeed, speed);
-
-			if (tick % 30 == 0) {
-				var (sx, _, sz, _) = SampleSphere(sphereBody);
-				Console.WriteLine($"  tick {tick,3}: sphere pos=({sx:F3},{sy:F3},{sz:F3}) speed={speed:F3}");
-			}
 		}
 
 		var (_, _, endZ, _) = SampleSphere(sphereBody);
-
-		// A sphere carried along by an infinite-mass pusher in continuous contact correctly settles
-		// to *matching* the pusher's speed (7) -- that's not instability. What the old kinematic-Body
-		// bug actually did was momentarily overshoot past that (peaking at ~7.096) before crashing
-		// through the ground; this checks for genuine runaway energy gain, not "reached 7".
-		Check("sphere speed never runs away past the mover's own push speed", maxSphereSpeed < 7.5);
-		Check("sphere never sinks through the ground while being pushed (was dropping to ~0.23)", minSphereY > 1.0);
-		Check("mover still displaces the sphere over time", endZ > 2.5);
-
+		Check($"the sphere never runs away past the character's speed ({maxSphereSpeed:F3})", maxSphereSpeed < 7.5);
+		Check($"the sphere never sinks into the ground ({minSphereY:F3})", minSphereY > 1.4);
+		Check($"the character pushes the sphere along ({endZ:F3})", endZ > 6);
 		Shutdown();
 	}
 
-	/// <summary>
-	/// A sphere is round: Coulomb friction only kills *sliding* at the contact point, so a pushed
-	/// sphere converts sliding into rolling almost immediately and then, with no rolling resistance,
-	/// keeps rolling forever (verified interactively -- linear/angular speed stayed ~7 for 4+ seconds
-	/// with zero decay). This checks the fix: a shape with SurfaceMaterial.RollingResistance &gt; 0
-	/// actually decelerates and comes to rest after the push stops, matching SpawnSphereSystem's sphere.
-	/// </summary>
+	/// <summary>Rolling resistance brings a rolling sphere to rest.</summary>
 	private static void RollingResistanceBringsPushedSphereToRestTest() {
 		Console.WriteLine("--- RollingResistanceBringsPushedSphereToRestTest ---");
 		Bootstrap();
-
-		var groundBody = W.NewEntity<Default>();
-		groundBody.Set(new Body {
-			Type = BodyType.Static,
-			Transform = new FWorldTransform(FPos.Zero, FQuaternion.Identity),
-		});
-		ShapeFactory.CreateShape(groundBody, Shape.MakeBox(FVector3.Zero, new FVector3(40.ToFP(), FP.Half, 40.ToFP())));
-
-		var spherePosition = FVector3.Up * 50 + FVector3.Forward * 2;
+		CreateGround();
 		var sphereBody = W.NewEntity<Default>();
-		sphereBody.Set(new Body {
-			Type = BodyType.Dynamic,
-			GravityScale = FP.One,
-			Transform = new FWorldTransform(FPos.FromLocal(spherePosition), FQuaternion.Identity),
-		});
+		BodyOperations.CreateBody(sphereBody, BodyType.Dynamic, new FWorldTransform(Pos(0, 3, 2, 2), FQuaternion.Identity));
 		var sphereShape = Shape.MakeSphere(FVector3.Zero, FP.One);
-		sphereShape.Density = FP.One;
 		sphereShape.Material.RollingResistance = FP.FromRatio(1, 4); // matches SpawnSphereSystem's sphere
 		ShapeFactory.CreateShape(sphereBody, sphereShape);
+		Step(120);
 
-		for (var tick = 0; tick < 200; tick++) {
-			W.Tick();
-			Systems.Update();
-		}
-
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, FP.Half, FP.Zero), new FVector3(FP.Zero, FP.One + FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.One, Fixed64.FP.Zero), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
-		var pushVelocity = new FVector3(FP.Zero, FP.Zero, FP.FromRatio(7, 1));
-		var dt = Space.GameCore.Const.DeltaTime.To32();
-
-		// Push for 1 second, then release (mover stays put with zero velocity).
-		for (var tick = 0; tick < 60; tick++) {
-			StepMover(broadPhase, ref moverXf, ref moverVelocity, capsule, pushVelocity, dt);
-			W.Tick();
-			Systems.Update();
-		}
-
-		var speedRightAfterRelease = FVector3.Length(sphereBody.Read<Body>().LinearVelocity).ToDouble();
-
-		double lastSpeed = speedRightAfterRelease;
+		// Rolling at 7 units per second without slipping.
+		BodyOperations.SetVelocity(sphereBody, new FVector3(FP.Zero, FP.Zero, 7.ToFP()), new FVector3(7.ToFP(), FP.Zero, FP.Zero));
+		Step(5);
+		var speedAfterRelease = FVector3.Length(sphereBody.Read<Body>().LinearVelocity).ToDouble();
+		var lastSpeed = speedAfterRelease;
 		for (var tick = 0; tick < 600; tick++) {
-			StepMover(broadPhase, ref moverXf, ref moverVelocity, capsule, FVector3.Zero, dt);
-			W.Tick();
-			Systems.Update();
-
+			Step(1);
 			lastSpeed = FVector3.Length(sphereBody.Read<Body>().LinearVelocity).ToDouble();
-			if (tick % 60 == 0 || tick == 599) {
-				Console.WriteLine($"  tick {tick,3}: linearSpeed={lastSpeed:F4}");
-			}
 		}
-
-		Check("sphere is actually rolling right after the push (speed near the push speed of 7)", speedRightAfterRelease > 5.0);
-		Check("rolling resistance brings the released sphere to rest (was: never decayed at all)", lastSpeed < 0.5);
-
+		Check($"the sphere is rolling right after release ({speedAfterRelease:F3})", speedAfterRelease > 5.0);
+		Check($"rolling resistance brings it to rest ({lastSpeed:F4})", lastSpeed < 0.5);
 		Shutdown();
 	}
 
-	/// <summary>
-	/// New capability check: a plain kinematic Body was never blocked by anything it hit (zero
-	/// mass, unaffected by contacts). The mover must actually stop at solid geometry.
-	/// </summary>
+	/// <summary>A character walking into a static wall stops at it instead of tunneling through.</summary>
 	private static void MoverBlockedByStaticWallTest() {
 		Console.WriteLine("--- MoverBlockedByStaticWallTest ---");
 		Bootstrap();
-
+		CreateGround();
 		var wallBody = W.NewEntity<Default>();
-		wallBody.Set(new Body {
-			Type = BodyType.Static,
-			Transform = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.One, Fixed64.FP.FromRatio(5, 1)), FQuaternion.Identity),
-		});
-		ShapeFactory.CreateShape(wallBody, Shape.MakeBox(FVector3.Zero, new FVector3(FP.FromRatio(5, 1), FP.FromRatio(5, 1), FP.Half)));
-
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, FP.Half, FP.Zero), new FVector3(FP.Zero, FP.One + FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.One, Fixed64.FP.Zero), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
-		var moveVelocity = new FVector3(FP.Zero, FP.Zero, FP.FromRatio(7, 1));
-		var dt = Space.GameCore.Const.DeltaTime.To32();
+		BodyOperations.CreateBody(wallBody, BodyType.Static, new FWorldTransform(Pos(0, 3, 5), FQuaternion.Identity));
+		ShapeFactory.CreateShape(wallBody, Shape.MakeBox(FVector3.Zero, new FVector3(5.ToFP(), 3.ToFP(), FP.Half)));
+		var character = SpawnCharacter(Pos(0, 3, 0, 2));
 
 		for (var tick = 0; tick < 180; tick++) {
-			StepMover(broadPhase, ref moverXf, ref moverVelocity, capsule, moveVelocity, dt);
-			W.Tick();
-			Systems.Update();
+			StepCharacter(character, new FVector3(FP.Zero, FP.Zero, 7.ToFP()));
 		}
-
-		var moverZ = Fixed64.FConversions.ToDouble(moverXf.Position.Z);
-		Console.WriteLine($"  final moverZ={moverZ:F3} (wall near face at z=4.5; unblocked would reach ~21)");
-
-		// Wall's near face is at z = 5 - 0.5 = 4.5; the capsule radius keeps its center further back still.
-		Check("mover is blocked by a solid wall instead of tunneling through it", moverZ < 4.5);
-
+		var z = Fixed64.FConversions.ToDouble(character.Read<Body>().Transform.Position.Z);
+		// The wall's near face is at z = 4.5 and the capsule radius keeps the center half a unit back.
+		Check($"the character is blocked by a solid wall (z {z:F3})", z < 4.05 && z > 3.8);
+		Check("the character stays grounded against the wall", character.Read<Mover>().Grounded);
 		Shutdown();
 	}
 
 	/// <summary>
-	/// Regression test for the production crash this session found and fixed: GJK's barycentric
-	/// coordinate math (GJK.BarycentricCoordsTri/Tet, box3d's own raw-point formula from
-	/// distance.c) silently overflowed Fixed32 against this project's real ground size (40 units
-	/// across), corrupting simplex blend weights badly enough that a downstream Sqrt call received a
-	/// wildly out-of-range value and threw an unhandled exception -- a full server crash, not just a
-	/// wrong answer. Walks and jumps the mover in a widening spiral that repeatedly crosses on and
-	/// off the real 40x0.5x40 ground (SpawnSphereSystem's actual size, not a scaled-down test
-	/// fixture), covering a broad spread of simplex configurations against CastMover/CollideMover
-	/// and CharacterMover.UpdatePogoGrounding's own box-cast, for long enough (many thousands of
-	/// ticks) to have a real chance of hitting whatever specific configuration crashed in practice.
-	/// Uses Player.cs's actual capsule dimensions (center-origin, not the older feet-origin numbers
-	/// some of the other tests still use) since that's what's actually deployed.
+	/// Long, wide movement with periodic jumps across the real-sized ground and off its edges keeps
+	/// every fixed-point value bounded and never throws (the geometric mover once crashed GJK here).
 	/// </summary>
 	private static void MoverStressTestAgainstRealGroundSize() {
 		Console.WriteLine("--- MoverStressTestAgainstRealGroundSize ---");
 		Bootstrap();
-
-		var groundBody = W.NewEntity<Default>();
-		groundBody.Set(new Body { Type = BodyType.Static, Transform = new FWorldTransform(FPos.Zero, FQuaternion.Identity) });
-		ShapeFactory.CreateShape(groundBody, Shape.MakeBox(FVector3.Zero, new FVector3(40.ToFP(), FP.Half, 40.ToFP())));
-
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, -FP.Half, FP.Zero), new FVector3(FP.Zero, FP.Half, FP.Zero), FP.Half);
-		var moverXf = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.FromRatio(3, 2), Fixed64.FP.Zero), FQuaternion.Identity);
-		var moverVelocity = FVector3.Zero;
-		var grounded = false;
-		var pogoVelocity = FP.Zero;
-		var jumpCooldown = FP.Zero;
-		var gravity = new FVector3(FP.Zero, -FP.FromRatio(10, 1), FP.Zero);
-		var jumpForce = FP.FromRatio(8, 1);
-		var dt = Space.GameCore.Const.DeltaTime.To32();
+		CreateGround();
+		var character = SpawnCharacter(Pos(0, 3, 0, 2));
 
 		var threw = false;
 		var bounded = true;
-		Exception? caught = null;
-
 		try {
-			const int totalTicks = 6000;
-			for (var tick = 0; tick < totalTicks; tick++) {
-				// Direction sweeps a full turn every 120 ticks (2s) while moving forward continuously,
-				// tracing a loose spiral/loop across the ground -- repeatedly crossing every edge and
-				// revisiting the interior, not just one straight line off the side. Jump period (47)
-				// deliberately doesn't divide the turn period, so jumps land at varied points in the turn.
+			for (var tick = 0; tick < 3000 && BodyOperations.IsEnabled(character.Read<Body>()); tick++) {
 				var angle = FP.FromRatio(tick % 120, 1) * (2 * FP.Pi) / FP.FromRatio(120, 1);
-				var horizontalVelocity = new FVector3(FP.Sin(angle) * FP.FromRatio(7, 1), FP.Zero, FP.Cos(angle) * FP.FromRatio(7, 1));
-				var jumpPressed = tick % 47 == 0;
-
-				StepMoverWithGravity(broadPhase, ref moverXf, ref moverVelocity, ref grounded, ref pogoVelocity, ref jumpCooldown, capsule, horizontalVelocity, jumpPressed, gravity, jumpForce, dt);
-				W.Tick();
-				Systems.Update();
-
-				var y = Fixed64.FConversions.ToDouble(moverXf.Position.Y);
-				if (double.IsNaN(y) || double.IsInfinity(y) || Math.Abs(y) > 100000) {
+				StepCharacter(character, new FVector3(FP.Sin(angle) * 7, FP.Zero, FP.Cos(angle) * 7), jump: tick % 47 == 0);
+				var y = CharacterY(character);
+				if (double.IsNaN(y) || Math.Abs(y) > 10000) {
 					bounded = false;
 				}
 			}
 		} catch (Exception e) {
+			Console.WriteLine($"  threw: {e}");
 			threw = true;
-			caught = e;
 		}
-
-		if (threw) {
-			Console.WriteLine($"  threw: {caught}");
-		}
-
-		Check("wide movement across the real-sized ground does not crash GJK (was: unhandled ArgumentOutOfRangeException from Sqrt)", !threw);
-		Check("mover position stays numerically bounded throughout", bounded);
-
+		Check("wide movement across the real-sized ground does not throw", !threw);
+		Check("the character's position stays bounded", bounded);
 		Shutdown();
-	}
-
-	private static void CharacterMoverFilterTest() {
-		Console.WriteLine("--- CharacterMoverFilterTest ---");
-		Bootstrap();
-		var wall = W.NewEntity<Default>();
-		BodyOperations.CreateBody(wall, BodyType.Static, new FWorldTransform(new FPos(Fixed64.FP.FromRatio(2, 1), Fixed64.FP.Zero, Fixed64.FP.Zero), FQuaternion.Identity));
-		var wallShape = Shape.MakeBox(FVector3.Zero, new FVector3(FP.Quarter, 2.ToFP(), 2.ToFP()));
-		wallShape.Filter.CategoryBits = 2;
-		var wallShapeEntity = ShapeFactory.CreateShape(wall, wallShape);
-		W.Tick();
-		Systems.Update();
-
-		var capsule = new Capsule(new FVector3(FP.Zero, -FP.Half, FP.Zero), new FVector3(FP.Zero, FP.Half, FP.Zero), FP.Half);
-		var translation = new FVector3(4.ToFP(), FP.Zero, FP.Zero);
-		var broadPhase = W.GetResource<BroadPhase>();
-		var blocked = CharacterMover.CastMover(broadPhase, FWorldTransform.Identity, capsule, translation, FP.One, Filter.Default);
-		var excludedFilter = new Filter { CategoryBits = ulong.MaxValue, MaskBits = 1, GroupIndex = 0 };
-		var excluded = CharacterMover.CastMover(broadPhase, FWorldTransform.Identity, capsule, translation, FP.One, excludedFilter);
-		Check("character mover is blocked by an allowed wall", blocked < FP.One);
-		Check("character mover respects category and mask filtering", excluded == FP.One);
-
-		var overlapTransform = new FWorldTransform(new FPos(Fixed64.FP.FromRatio(2, 1), Fixed64.FP.Zero, Fixed64.FP.Zero), FQuaternion.Identity);
-		var allowedPlanes = new MoverPlaneBuffer();
-		CharacterMover.CollideMover(broadPhase, overlapTransform, capsule, Filter.Default, ref allowedPlanes);
-		var excludedPlanes = new MoverPlaneBuffer();
-		CharacterMover.CollideMover(broadPhase, overlapTransform, capsule, excludedFilter, ref excludedPlanes);
-		Check("character overlap-plane collection respects filtering", allowedPlanes.Count > 0 && excludedPlanes.Count == 0);
-
-		ShapeOperations.SetFilter(wallShapeEntity, new Filter { CategoryBits = 2, MaskBits = 0, GroupIndex = -9 });
-		var negativeGroup = CharacterMover.CastMover(broadPhase, FWorldTransform.Identity, capsule, translation, FP.One,
-			new Filter { CategoryBits = 4, MaskBits = ulong.MaxValue, GroupIndex = -9 });
-		ShapeOperations.SetFilter(wallShapeEntity, new Filter { CategoryBits = 2, MaskBits = 0, GroupIndex = 9 });
-		var positiveGroup = CharacterMover.CastMover(broadPhase, FWorldTransform.Identity, capsule, translation, FP.One,
-			new Filter { CategoryBits = 4, MaskBits = 0, GroupIndex = 9 });
-		Check("character mover respects negative and positive collision groups", negativeGroup == FP.One && positiveGroup < FP.One);
-		Shutdown();
-	}
-
-	private static void MoverVelocityIgnoresInactivePlanesTest() {
-		Console.WriteLine("--- MoverVelocityIgnoresInactivePlanesTest ---");
-		var planes = new MoverPlaneBuffer();
-		planes.Add(new MoverPlane {
-			Normal = FVector3.Left,
-			BaseSeparation = FP.One,
-			PushLimit = FP.MaxValue,
-			ClipVelocity = true,
-		});
-
-		MoverSolver.SolvePlanes(new FVector3(FP.One, FP.Zero, FP.Zero), ref planes);
-		var clipped = MoverSolver.ClipVector(new FVector3(FP.One, FP.Zero, FP.Zero), in planes);
-		Check("a speculative mover plane that did not push does not clip velocity", clipped.X == FP.One);
 	}
 
 	/// <summary>
-	/// box3d's own downward "pogo stick" ray, ported verbatim from CharacterMover::SolveMove
-	/// (samples/sample.cpp): true when grounded near the surface, false mid-air; also drives a
-	/// spring-damper velocity (not just a boolean) that's nonzero once grounded and resets to zero
-	/// while airborne.
+	/// The character's capsule follows collision filtering: it is blocked by a normal wall, passes a
+	/// wall in its own negative group (how players pass their own projectiles), and its pogo ignores
+	/// ground in that group.
 	/// </summary>
+	private static void CharacterMoverFilterTest() {
+		Console.WriteLine("--- CharacterMoverFilterTest ---");
+		Bootstrap();
+		CreateGround();
+		var wall = W.NewEntity<Default>();
+		BodyOperations.CreateBody(wall, BodyType.Static, new FWorldTransform(Pos(3, 2, 0), FQuaternion.Identity));
+		var wallShape = Shape.MakeBox(FVector3.Zero, new FVector3(FP.Quarter, 2.ToFP(), 2.ToFP()));
+		wallShape.Filter.GroupIndex = -9;
+		ShapeFactory.CreateShape(wall, wallShape);
+
+		var blocked = SpawnCharacter(Pos(0, 3, -1, 2));
+		var passing = SpawnCharacter(Pos(0, 3, 1, 2), filterGroup: -9);
+		passing.Ref<CharacterMoveIntent>().Velocity = new Fixed64.FVector2(4.ToFP().To64(), Fixed64.FP.Zero);
+		for (var tick = 0; tick < 120; tick++) {
+			StepCharacter(blocked, new FVector3(4.ToFP(), FP.Zero, FP.Zero));
+		}
+		var blockedX = Fixed64.FConversions.ToDouble(blocked.Read<Body>().Transform.Position.X);
+		var passingX = Fixed64.FConversions.ToDouble(passing.Read<Body>().Transform.Position.X);
+		Check($"a wall blocks a character outside its group (x {blockedX:F3})", blockedX < 2.3);
+		Check($"a character passes a wall in its own negative group (x {passingX:F3})", passingX > 4);
+		Shutdown();
+
+		Bootstrap();
+		var floor = W.NewEntity<Default>();
+		BodyOperations.CreateBody(floor, BodyType.Static, new FWorldTransform(FPos.Zero, FQuaternion.Identity));
+		var floorShape = Shape.MakeBox(FVector3.Zero, new FVector3(10.ToFP(), FP.Half, 10.ToFP()));
+		floorShape.Filter.GroupIndex = -4;
+		ShapeFactory.CreateShape(floor, floorShape);
+		var ghost = SpawnCharacter(Pos(0, 3, 0, 2), filterGroup: -4);
+		for (var tick = 0; tick < 20; tick++) {
+			StepCharacter(ghost, FVector3.Zero);
+		}
+		Check("the pogo ignores ground in the character's own negative group", !ghost.Read<Mover>().GroundHit && CharacterY(ghost) < 1);
+		Shutdown();
+	}
+
+	/// <summary>The pogo probe grounds a standing character and lets go when it is far above the ground.</summary>
 	private static void PogoGroundingRayTest() {
 		Console.WriteLine("--- PogoGroundingRayTest ---");
 		Bootstrap();
+		CreateGround();
+		var character = SpawnCharacter(Pos(0, 3, 0, 2));
+		for (var tick = 0; tick < 30; tick++) {
+			StepCharacter(character, FVector3.Zero);
+		}
+		ref readonly var mover = ref character.Read<Mover>();
+		Check("a standing character's pogo finds the ground", mover.GroundHit && mover.OnGround && mover.Walkable);
+		Check($"the pogo is at its rest length ({mover.PogoLength})", Math.Abs(mover.PogoLength.ToDouble() - mover.PogoRestLength.ToDouble()) < 0.03);
 
-		var groundBody = W.NewEntity<Default>();
-		groundBody.Set(new Body { Type = BodyType.Static, Transform = new FWorldTransform(FPos.Zero, FQuaternion.Identity) });
-		var groundShape = Shape.MakeBox(FVector3.Zero, new FVector3(40.ToFP(), FP.Half, 40.ToFP()));
-		groundShape.Filter.CategoryBits = 2;
-		ShapeFactory.CreateShape(groundBody, groundShape);
+		CharacterMoverOperations.Teleport(character, Pos(0, 20, 0));
+		StepCharacter(character, FVector3.Zero);
+		Check("a character far above the ground is airborne", !character.Read<Mover>().GroundHit && !character.Read<Mover>().Grounded);
+		Check("an airborne character's pogo is inert",
+			character.Read<Mover>().PogoJoint.TryUnpack<TestWorld>(out var pogo) && pogo.Read<Joint>().BodyA.Raw == 0 && pogo.Read<Joint>().Data.Pogo.Hertz == FP.Zero);
+		Shutdown();
+	}
 
-		// See RayCastHitsSphereCapsuleAndBoxTest's remarks: the ground's proxy doesn't exist until
-		// ShapeProxySystem has run at least once.
-		W.Tick();
-		Systems.Update();
+	/// <summary>The floating capsule climbs a step lower than its float height without touching it.</summary>
+	private static void MoverClimbsStepTest() {
+		Console.WriteLine("--- MoverClimbsStepTest ---");
+		Bootstrap();
+		CreateGround();
+		var step = W.NewEntity<Default>();
+		BodyOperations.CreateBody(step, BodyType.Static, new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.FromRatio(13, 20), Fixed64.FP.FromRatio(6, 1)), FQuaternion.Identity));
+		ShapeFactory.CreateShape(step, Shape.MakeBox(FVector3.Zero, new FVector3(3.ToFP(), FP.FromRatio(3, 20), 3.ToFP())));
+		// Step top at 0.65 + 0.15 = 0.8, 0.3 above the ground.
+		var character = SpawnCharacter(Pos(0, 3, 0, 2));
+		for (var tick = 0; tick < 120; tick++) {
+			StepCharacter(character, new FVector3(FP.Zero, FP.Zero, 4.ToFP()));
+		}
+		var y = CharacterY(character);
+		var z = Fixed64.FConversions.ToDouble(character.Read<Body>().Transform.Position.Z);
+		Check($"the character walked onto the step (z {z:F3})", z > 5);
+		Check($"the character stands on the step at rest height (y {y:F3}, expected 1.8)", Math.Abs(y - 1.8) < 0.05);
+		Shutdown();
+	}
 
-		var broadPhase = W.GetResource<BroadPhase>();
-		var capsule = new Capsule(new FVector3(FP.Zero, FP.Half, FP.Zero), new FVector3(FP.Zero, FP.One + FP.Half, FP.Zero), FP.Half);
-		var dt = Space.GameCore.Const.DeltaTime.To32();
-		var hertz = FP.FromRatio(4, 1);
-		var dampingRatio = FP.FromRatio(7, 10);
+	/// <summary>A character standing on a moving kinematic platform rides along without input.</summary>
+	private static void MoverRidesKinematicPlatformTest() {
+		Console.WriteLine("--- MoverRidesKinematicPlatformTest ---");
+		Bootstrap();
+		var platform = W.NewEntity<Default>();
+		BodyOperations.CreateBody(platform, BodyType.Kinematic, new FWorldTransform(Pos(0, 0, 0), FQuaternion.Identity));
+		ShapeFactory.CreateShape(platform, Shape.MakeBox(FVector3.Zero, new FVector3(3.ToFP(), FP.Half, 3.ToFP())));
+		var character = SpawnCharacter(Pos(0, 3, 0, 2));
+		for (var tick = 0; tick < 60; tick++) {
+			StepCharacter(character, FVector3.Zero);
+		}
+		BodyOperations.SetLinearVelocity(platform, new FVector3(FP.One, FP.Zero, FP.Zero));
+		for (var tick = 0; tick < 120; tick++) {
+			StepCharacter(character, FVector3.Zero);
+		}
+		var characterX = Fixed64.FConversions.ToDouble(character.Read<Body>().Transform.Position.X);
+		var platformX = Fixed64.FConversions.ToDouble(platform.Read<Body>().Transform.Position.X);
+		Check($"the mover joint attaches to the platform it stands on", character.Read<Mover>().MoverJoint.TryUnpack<TestWorld>(out var joint) && joint.Read<Joint>().BodyA == platform.GID);
+		Check($"the character rides the platform (character x {characterX:F3}, platform x {platformX:F3})", Math.Abs(characterX - platformX) < 0.1 && platformX > 1.9);
+		Check($"the character stays on top ({CharacterY(character):F3})", Math.Abs(CharacterY(character) - 1.5) < 0.05);
+		Shutdown();
+	}
 
-		// Ground top is at y=0.5 and pogoRestLength=capsule.Radius=0.5, so a mover sitting exactly at
-		// y=0.5 is already at the spring's equilibrium (zero error, correctly zero pogoVelocity) --
-		// start slightly below rest instead, so there's an actual correction to check for.
-		var standingXf = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.FromRatio(3, 10), Fixed64.FP.Zero), FQuaternion.Identity);
-		var pogoVelocity = FP.Zero;
-		Check("mover standing near the ground is grounded via the pogo ray", CharacterMover.UpdatePogoGrounding(broadPhase, standingXf, capsule, dt, hertz, dampingRatio, FP.Zero, FP.FromRatio(7071, 10000), ref pogoVelocity));
-		Check("the pogo spring produces a nonzero corrective velocity when off its rest length", pogoVelocity != FP.Zero);
-		var excludedPogoVelocity = FP.Zero;
-		var excludedGround = new Filter { CategoryBits = ulong.MaxValue, MaskBits = 1, GroupIndex = 0 };
-		Check("character ground probing respects filtering", !CharacterMover.UpdatePogoGrounding(broadPhase, standingXf, capsule, dt, hertz, dampingRatio,
-			FP.Zero, FP.FromRatio(7071, 10000), excludedGround, ref excludedPogoVelocity));
+	/// <summary>Characters, their joints and their ground state replay identically from a world snapshot.</summary>
+	private static void MoverRollbackReplayTest() {
+		Console.WriteLine("--- MoverRollbackReplayTest ---");
+		Bootstrap();
+		CreateGround();
+		CreateDynamicBox(Pos(2, 1, 3), FP.Half);
+		var character = SpawnCharacter(Pos(0, 3, 0, 2));
+		for (var tick = 0; tick < 60; tick++) {
+			StepCharacter(character, new FVector3(FP.One, FP.Zero, 2.ToFP()), jump: tick == 40);
+		}
 
-		var airborneXf = new FWorldTransform(new FPos(Fixed64.FP.Zero, Fixed64.FP.FromRatio(50, 1), Fixed64.FP.Zero), FQuaternion.Identity);
-		var airbornePogoVelocity = FP.Zero;
-		Check("mover far above the ground is not grounded via the pogo ray", !CharacterMover.UpdatePogoGrounding(broadPhase, airborneXf, capsule, dt, hertz, dampingRatio, FP.Zero, FP.FromRatio(7071, 10000), ref airbornePogoVelocity));
-		Check("pogo velocity resets to zero while airborne", airbornePogoVelocity == FP.Zero);
-
+		var snapshot = W.Serializer.CreateWorldSnapshot();
+		void Run() {
+			for (var tick = 0; tick < 90; tick++) {
+				StepCharacter(character, new FVector3(2.ToFP(), FP.Zero, FP.One), jump: tick % 30 == 0);
+			}
+		}
+		Run();
+		var live = character.Read<Body>().Transform;
+		var liveVelocity = character.Read<Body>().LinearVelocity;
+		var liveMover = character.Read<Mover>();
+		W.Serializer.LoadWorldSnapshot(snapshot, hardReset: true);
+		Run();
+		Check("a character replays to the same position from a snapshot", character.Read<Body>().Transform == live);
+		Check("a character replays to the same velocity", character.Read<Body>().LinearVelocity == liveVelocity);
+		Check("a character replays to the same ground state",
+			character.Read<Mover>().Grounded == liveMover.Grounded && character.Read<Mover>().PogoLength == liveMover.PogoLength);
 		Shutdown();
 	}
 

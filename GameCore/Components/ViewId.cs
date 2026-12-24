@@ -16,4 +16,5 @@ public enum ViewAsset {
 	Crate = 6,
 	NavCharacter = 7,
 	Door = 8,
+	ExplosiveBarrel = 9,
 }

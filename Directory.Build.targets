@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    Editor Debug builds compile the deterministic simulation libraries with optimizations on.
+    Unoptimized, they run the physics step 8-20x slower than Release, and rollback replays that
+    step several times per frame (docs/physics-performance-plan.md, phase 1). Client, server and
+    test code stay unoptimized and fully debuggable.
+
+    Opt back into a fully debuggable simulation with:  -p:SimDebug=true
+    Keep StaticEcs's per-access validation (off by default here) with: -p:EcsChecks=true
+    In Godot, set them as properties in Client/Space.csproj or in the environment.
+  -->
+  <PropertyGroup>
+    <_IsSimulationLibrary Condition="'$(MSBuildProjectName)' == 'GameCore'
+      Or '$(MSBuildProjectName)' == 'FixedPoint'
+      Or '$(MSBuildProjectName)' == 'StaticEcs'
+      Or '$(MSBuildProjectName)' == 'Shenanicode.Rollback'
+      Or '$(MSBuildProjectName)' == 'Shenanicode.Rollback.LiteNetLib'">true</_IsSimulationLibrary>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' And '$(_IsSimulationLibrary)' == 'true' And '$(SimDebug)' != 'true'">
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' And '$(MSBuildProjectName)' == 'StaticEcs' And '$(SimDebug)' != 'true' And '$(EcsChecks)' != 'true'">
+    <DefineConstants>$(DefineConstants);FFS_ECS_DISABLE_DEBUG</DefineConstants>
+  </PropertyGroup>
+</Project>

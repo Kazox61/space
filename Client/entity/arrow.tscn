@@ -7,9 +7,14 @@
 [ext_resource type="PackedScene" uid="uid://xgimm50snub8" path="res://assets/arrow/vfx/huntress_effect_body.tscn" id="5_51xcw"]
 [ext_resource type="Script" uid="uid://dgbo3w1kixhiy" path="res://synchronizer/view_behavior/TransformViewBehavior.cs" id="6_mh1bm"]
 [ext_resource type="Script" uid="uid://cg7kvdwthprrc" path="res://synchronizer/view_behavior/ParticleResetBehavior.cs" id="7_particles"]
+[ext_resource type="Shader" path="res://shader/base_toon_shader.gdshader" id="toon_shader"]
+[ext_resource type="CurveTexture" path="res://material/toon_shadow_curve.tres" id="toon_curve"]
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_uvku8"]
-albedo_texture = ExtResource("3_tapqh")
+[sub_resource type="ShaderMaterial" id="StandardMaterial3D_uvku8"]
+render_priority = 0
+shader = ExtResource("toon_shader")
+shader_parameter/albedo_sampler = ExtResource("3_tapqh")
+shader_parameter/shadown_curve = ExtResource("toon_curve")
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tapqh"]
 transparency = 1

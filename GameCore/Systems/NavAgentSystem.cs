@@ -18,6 +18,12 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 	/// corner, never faster than would carry it past that corner within one tick.
 	/// </summary>
 	public struct NavAgentSystem : ISystem {
+		/// <summary>How far across a closed edge an agent may have drifted and still be steered back.</summary>
+		private static readonly FP EdgeTolerance = FP.FromRatio(1, 64);
+
+		/// <summary>Sideways margin of the passability prediction, above the body's substep rounding.</summary>
+		private static readonly FP DriftTolerance = FP.FromRatio(1, 1024);
+
 		public void Update() {
 			var navigation = Systems.GetResource<NavigationRes>();
 			var tick = S.CurrentTick;
@@ -75,11 +81,18 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 				var speed = FP.Min(agent.Speed, distance * Const.InvDeltaTime);
 				intent.Velocity = toCorner / distance * speed;
 
-				// Match the mover's Q16.16 integration: a boundary-following funnel leg can drift
-				// into a closed triangle after narrowing, even when its ideal direction is passable.
+				// A boundary-following funnel leg can drift into a closed triangle after narrowing, even
+				// when its ideal direction is passable. The character's body integrates in solver
+				// substeps, so its rounding can differ from this prediction by a hair; an agent that
+				// crossed a closed edge by less than EdgeTolerance still counts as on the passable side.
 				var nextXZ = PredictedXZ(feet, intent.Velocity);
 				var query = navigation.Query!;
-				if (query.IsPassable(located, agent.AreaMask) && query.FindPassableTriangleForEndpoint(nextXZ, feet.Y, agent.AreaMask) < 0) {
+				var onPassable = query.IsPassable(located, agent.AreaMask);
+				if (!onPassable) {
+					query.ProjectToPassable(NavGeometry.ToXZ(feet), feet.Y, EdgeTolerance, agent.AreaMask, out var nearTriangle);
+					onPassable = nearTriangle >= 0;
+				}
+				if (onPassable && !StaysPassable(query, nextXZ, intent.Velocity, feet.Y, agent.AreaMask)) {
 					var safeXZ = query.ProjectToPassable(nextXZ, feet.Y, agent.Speed * Const.DeltaTime, agent.AreaMask, out var safeTriangle);
 					if (safeTriangle < 0) {
 						intent.Velocity = default;
@@ -102,13 +115,28 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			}
 		}
 
+		/// <summary>
+		/// Whether the predicted position, and the positions <see cref="DriftTolerance"/> to either side
+		/// of the step, are passable. The sideways checks cover the body's substep rounding, which can
+		/// otherwise carry an edge-following step a hair across a closed edge.
+		/// </summary>
+		private static bool StaysPassable(NavMeshQuery query, FVector2 nextXZ, FVector2 velocity, FP y, int areaMask) {
+			if (query.FindPassableTriangleForEndpoint(nextXZ, y, areaMask) < 0) {
+				return false;
+			}
+			var direction = FVector2.NormalizeSafe(velocity);
+			var side = new FVector2(-direction.Y, direction.X) * DriftTolerance;
+			return query.FindPassableTriangleForEndpoint(nextXZ + side, y, areaMask) >= 0
+				&& query.FindPassableTriangleForEndpoint(nextXZ - side, y, areaMask) >= 0;
+		}
+
 		private static FVector2 PredictedXZ(FVector3 feet, FVector2 velocity) => NavGeometry.ToXZ(feet) + new FVector2(
 			(velocity.X.To32() * Const.DeltaTime.To32()).To64(),
 			(velocity.Y.To32() * Const.DeltaTime.To32()).To64());
 
 		/// <summary>Bottom of the character's capsule, the point the agent is located and steered by.</summary>
 		internal static FVector3 Feet(in Transform transform, in Mover mover) {
-			return new FVector3(transform.Position.X, transform.Position.Y + (mover.CapsuleCenter1.Y - mover.CapsuleRadius).To64(), transform.Position.Z);
+			return new FVector3(transform.Position.X, transform.Position.Y + mover.FootOffset.To64(), transform.Position.Z);
 		}
 
 		/// <summary>

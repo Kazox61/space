@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Fixed;
 using Fixed32;
@@ -23,10 +24,13 @@ public struct ShapeProxyPoints {
 /// building a proxy never allocates, which keeps queries and rollback resimulation free of GC pressure.
 /// </summary>
 public struct ShapeProxy {
-	/// <summary>The point cloud. Only the first <see cref="Count"/> points are valid.</summary>
+	/// <summary>Inline points of a small cloud; only the first <see cref="Count"/> are valid. Read <see cref="PointSpan"/> instead.</summary>
 	public ShapeProxyPoints Points;
 
-	/// <summary>The number of valid points, 1 to <see cref="B3Config.MaxShapeCastPoints"/>.</summary>
+	/// <summary>Owns the points instead of <see cref="Points"/> when set, so large hulls are never copied.</summary>
+	public ConvexHull? Hull;
+
+	/// <summary>The number of valid points, 1 to <see cref="B3Config.MaxShapeCastPoints"/> without a <see cref="Hull"/>.</summary>
 	public int Count;
 
 	/// <summary>The external radius of the point cloud.</summary>
@@ -43,6 +47,12 @@ public struct ShapeProxy {
 		Count = points.Length;
 		Radius = radius;
 	}
+
+	/// <summary>The point cloud, wherever it is stored.</summary>
+	[UnscopedRef]
+	public readonly ReadOnlySpan<FVector3> PointSpan => Hull is null ? ((ReadOnlySpan<FVector3>)Points)[..Count] : Hull.Points;
+
+	public static ShapeProxy MakeHull(ConvexHull hull) => new() { Hull = hull, Count = hull.Points.Length };
 
 	public static ShapeProxy MakePoint(FVector3 point, FP radius) {
 		var proxy = new ShapeProxy { Count = 1, Radius = radius };

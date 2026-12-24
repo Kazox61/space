@@ -31,6 +31,7 @@ public struct PhysicsStepStats {
 	public int ContactsSleeping;
 	public int TouchingContacts;
 	public int Constraints;
+	public int Joints;
 	public int ContinuousBodies;
 	public int ContinuousHits;
 	public int Islands;
@@ -61,7 +62,7 @@ public struct PhysicsStepStats {
 
 	public override readonly string ToString() =>
 		$"awake={AwakeBodies} sleeping={SleepingBodies} moved={MovedProxies} newPairs={PairsCreated} "
-		+ $"narrow={ContactsUpdated} sleepingContacts={ContactsSleeping} touching={TouchingContacts} constraints={Constraints} "
+		+ $"narrow={ContactsUpdated} sleepingContacts={ContactsSleeping} touching={TouchingContacts} constraints={Constraints} joints={Joints} "
 		+ $"ccd={ContinuousBodies}/{ContinuousHits} islands={Islands} fellAsleep={IslandsFellAsleep} woken={BodiesWoken} "
 		+ $"time={TotalMilliseconds:F3}ms";
 
@@ -99,6 +100,15 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 		internal readonly List<int> IslandParents = new();
 		internal readonly List<FP> IslandSleepTimes = new();
 		internal readonly Dictionary<W.Entity, int> BodyIndices = new();
+		internal readonly List<JointSim> SolverJoints = new();
+		internal readonly List<W.Entity> SolverJointEntities = new();
+		internal readonly List<bool> SolverJointEvents = new();
+
+		/// <summary>Reusable pogo ray-cast state for <see cref="CharacterMoverSystem"/>.</summary>
+		internal CharacterMoverOperations.Probe? MoverProbe;
+
+		/// <summary>Solver state index of the static world anchor for joints, or -1 when no joint uses it this step.</summary>
+		internal int WorldStateIndex = -1;
 
 		/// <summary>Discard all tick-local handles and indices, including on a failed solver update.</summary>
 		internal void ClearSolverScratch() {
@@ -108,6 +118,10 @@ public abstract partial class Core<TWorld> where TWorld : struct, ISessionType, 
 			SolverInputs.Clear();
 			SolverConstraints.Clear();
 			BodyIndices.Clear();
+			SolverJoints.Clear();
+			SolverJointEntities.Clear();
+			SolverJointEvents.Clear();
+			WorldStateIndex = -1;
 			IslandEdges.Clear();
 			IslandParents.Clear();
 			IslandSleepTimes.Clear();

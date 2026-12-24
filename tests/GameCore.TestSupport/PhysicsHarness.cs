@@ -42,6 +42,8 @@ public static partial class Program {
 		}
 	}
 
+	public static void RunScalingBenchmarks() => BenchPhysicsScaling();
+
 	public static bool RunBenchmarks(bool enforce, bool runPhysics = true, bool runNavigation = true) {
 		if (!enforce) {
 			BenchResimulationCost();
@@ -89,7 +91,9 @@ public static partial class Program {
 		new(nameof(WorldShapeQueriesTest), "Queries", WorldShapeQueriesTest),
 		new(nameof(WorldQueryCallbackContractTest), "Queries", WorldQueryCallbackContractTest),
 		new(nameof(CharacterMoverFilterTest), "CharacterMover", CharacterMoverFilterTest),
-		new(nameof(MoverVelocityIgnoresInactivePlanesTest), "CharacterMover", MoverVelocityIgnoresInactivePlanesTest),
+		new(nameof(MoverClimbsStepTest), "CharacterMover", MoverClimbsStepTest),
+		new(nameof(MoverRidesKinematicPlatformTest), "CharacterMover", MoverRidesKinematicPlatformTest),
+		new(nameof(MoverRollbackReplayTest), "Rollback", MoverRollbackReplayTest),
 		new(nameof(MoverPushesCrateByItsCornerTest), "CharacterMover", MoverPushesCrateByItsCornerTest),
 		new(nameof(RotatingTimeOfImpactTest), "ContinuousCollision", RotatingTimeOfImpactTest),
 		new(nameof(AutomaticFastBodyCcdTest), "ContinuousCollision", AutomaticFastBodyCcdTest),
@@ -108,6 +112,9 @@ public static partial class Program {
 		new(nameof(MutationRollbackTest), "Rollback", MutationRollbackTest),
 		new(nameof(ProjectileDespawnRangeTest), "Lifecycle", ProjectileDespawnRangeTest),
 		new(nameof(SessionInputDuplicateRetryTest), "Rollback", SessionInputDuplicateRetryTest),
+		new(nameof(CorrectPredictionDoesNotResimulateTest), "Rollback", CorrectPredictionDoesNotResimulateTest),
+		new(nameof(IncrementalAdvanceMatchesForwardOnlyTest), "Rollback", IncrementalAdvanceMatchesForwardOnlyTest),
+		new(nameof(IncrementalAdvanceMatchesForwardOnlyWithNavigationTest), "Rollback", IncrementalAdvanceMatchesForwardOnlyWithNavigationTest),
 		new(nameof(BodyDestructionRollbackTest), "Rollback", BodyDestructionRollbackTest),
 		new(nameof(DeathSystemPhysicsLifecycleTest), "Lifecycle", DeathSystemPhysicsLifecycleTest),
 		new(nameof(ProjectileLifecycleCountsTest), "Lifecycle", ProjectileLifecycleCountsTest),
@@ -144,6 +151,17 @@ public static partial class Program {
 		new(nameof(CorrectionProbeMeasuresMispredictionTest), "Interpolation", CorrectionProbeMeasuresMispredictionTest),
 		new(nameof(CorrectionProbeFullSyncTest), "Interpolation", CorrectionProbeFullSyncTest),
 		new(nameof(CorrectionSmootherTest), "Interpolation", CorrectionSmootherTest),
+		new(nameof(RevolutePendulumKeepsAnchorTest), "Joints", RevolutePendulumKeepsAnchorTest),
+		new(nameof(WeldHoldsBodyTest), "Joints", WeldHoldsBodyTest),
+		new(nameof(DistanceJointTest), "Joints", DistanceJointTest),
+		new(nameof(PrismaticLimitTest), "Joints", PrismaticLimitTest),
+		new(nameof(SphericalJointTest), "Joints", SphericalJointTest),
+		new(nameof(JointMotorsTest), "Joints", JointMotorsTest),
+		new(nameof(ParallelJointTest), "Joints", ParallelJointTest),
+		new(nameof(MoverJointDrivesVelocityTest), "Joints", MoverJointDrivesVelocityTest),
+		new(nameof(PogoJointHoldsRestLengthTest), "Joints", PogoJointHoldsRestLengthTest),
+		new(nameof(JointLifecycleAndRollbackTest), "Joints", JointLifecycleAndRollbackTest),
+		new(nameof(JointSleepAndEventsTest), "Joints", JointSleepAndEventsTest),
 	};
 
 	internal static void Bootstrap() {
@@ -153,9 +171,12 @@ public static partial class Program {
 		W.Types().RegisterAll(typeof(CoreRoot).Assembly);
 		W.SetResource(new PhysicsWorld());
 		W.SetResource(new BroadPhase());
+		Systems.SetResource(new CharacterRes());
 		Systems.Add(new DamageSystem(), order: 0);
 		Systems.Add(new DeathSystem(), order: 1);
 		Systems.Add(new ProjectileRangeSystem(), order: 2);
+		// Characters (SpawnCharacter) set their joint targets before the physics pipeline, as in the game.
+		Systems.Add(new CharacterMoverSystem(), order: 2);
 		Systems.Add(new ShapeProxySystem(), order: 3);
 		Systems.Add(new ContactSystem(), order: 4);
 		Systems.Add(new ContactSolverSystem(), order: 5);

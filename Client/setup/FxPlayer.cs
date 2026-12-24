@@ -15,6 +15,8 @@ public partial class FxPlayer : Node, IFxPlayer {
 	[Export] private AudioStream _attackSound;
 	[Export] private AudioStream _hitSound;
 	[Export] private PackedScene _hitVfx;
+	[Export] private AudioStream _explosionSound;
+	[Export] private PackedScene _explosionVfx;
 
 	public void Play(in FxEvent fx, int ageTicks) {
 		switch (fx.Kind) {
@@ -24,6 +26,10 @@ public partial class FxPlayer : Node, IFxPlayer {
 			case FxKind.ProjectileHit:
 				PlaySfx(_hitSound, ageTicks);
 				SpawnVfx(_hitVfx, fx.Position, ToGodot(fx.Direction), ageTicks);
+				break;
+			case FxKind.Explosion:
+				PlaySfx(_explosionSound, ageTicks);
+				SpawnVfx(_explosionVfx, fx.Position, Vector3.Zero, ageTicks);
 				break;
 			case FxKind.ShotReleased:
 				// Reserved for a muzzle flash.
